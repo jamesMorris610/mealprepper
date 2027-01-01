@@ -2809,8 +2809,8 @@ function renderToday(){
     let eff = "";
     if(t.kcal && !done){ const after = t.kcal - net - k; eff = after >= 0 ? ` · would leave ${fmt(after)} kcal` : ` · would put ${pid === myId() ? "you" : "them"} ${fmt(-after)} kcal over`; }
     return `<div class="li"><div class="grow"><b>${esc(r.name)}</b><span class="sub">${fmt(k)} kcal a portion${esc(eff)}</span></div>
-      ${r.bid && state.book.some(x=>x.id === r.bid && !x.manual && (x.steps||[]).length) ? `<button class="btn sm" data-cook="${esc(r.bid)}" data-rcook="${Math.round(recipePortions(r))}">Cook</button>`
-        : r.bid && state.book.some(x=>x.id === r.bid && !x.manual) ? `<button class="btn sm gray" data-rview="${esc(r.bid)}" data-rcook="${Math.round(recipePortions(r))}">Recipe</button>` : ""}
+      ${r.bid && state.book.some(x=>x.id === r.bid && !x.manual && (x.steps||[]).length) ? `<button class="btn sm" data-cook="${esc(r.bid)}" data-rid="${esc(r.id)}" data-rcook="${Math.round(recipePortions(r))}">Cook</button>`
+        : r.bid && state.book.some(x=>x.id === r.bid && !x.manual) ? `<button class="btn sm gray" data-rview="${esc(r.bid)}" data-rid="${esc(r.id)}" data-rcook="${Math.round(recipePortions(r))}">Recipe</button>` : ""}
       ${done ? `<span class="pill ok">Logged</span>` : `<button class="btn sm gray" data-logmeal="${esc(r.id)}">Log it</button>`}</div>`;
   }).join("");
   const list = $("kcal-list");
@@ -2825,9 +2825,9 @@ $("day-prev").onclick = ()=>{ const d = dateOfKey(curDay()); d.setDate(d.getDate
 $("day-next").onclick = ()=>{ const d = dateOfKey(curDay()); d.setDate(d.getDate()+1); const k = dayKey(d); viewDay = k >= dayKey() ? null : k; renderToday(); };
 $("plan-today").addEventListener("click", e=>{
   const ck = e.target.closest("[data-cook]");
-  if(ck){ openCook(ck.dataset.cook, +ck.dataset.rcook); return; }
+  if(ck){ openCook(ck.dataset.cook, +ck.dataset.rcook, ck.dataset.rid); return; }
   const rv = e.target.closest("[data-rview]");
-  if(rv){ openRecipe(rv.dataset.rview, +rv.dataset.rcook); return; }
+  if(rv){ openRecipe(rv.dataset.rview, +rv.dataset.rcook, rv.dataset.rid); return; }
   const b = e.target.closest("[data-logmeal]");
   if(!b) return;
   const r = state.recipes.find(x=>x.id === b.dataset.logmeal);
@@ -3024,7 +3024,7 @@ function renderWeek(){
           <select data-day="${id}" aria-label="Day you'll eat ${esc(r.name)}">${dayOpts(typeof r.day === "number" ? r.day : null)}</select></label>
         <div class="row" style="margin-top:10px;flex-wrap:nowrap">
           ${r.manual ? "" : `<div class="stepper"><button type="button" data-adj="-1" data-rid="${id}" aria-label="One portion fewer">−</button><span>${Math.round(recipePortions(r)*10)/10} portion${Math.abs(recipePortions(r)-1) < 0.01 ? "" : "s"}</span><button type="button" data-adj="1" data-rid="${id}" aria-label="One portion more">+</button></div>`}
-          ${r.bid && state.book.some(x=>x.id === r.bid && !x.manual) ? `<button class="btn sm gray" data-rview="${esc(r.bid)}" data-rcook="${Math.round(recipePortions(r))}" style="min-height:38px">Recipe</button>` : ""}
+          ${r.bid && state.book.some(x=>x.id === r.bid && !x.manual) ? `<button class="btn sm gray" data-rview="${esc(r.bid)}" data-rid="${id}" data-rcook="${Math.round(recipePortions(r))}" style="min-height:38px">Recipe</button>` : ""}
           <button class="ic" data-rdel="${id}" aria-label="Remove ${esc(r.name)}" style="margin-left:auto">${ICON.x}</button>
         </div></div>`;
     }).join("");
@@ -3121,7 +3121,7 @@ function renderBook(){
 }
 $("book-search").addEventListener("input", renderBook);
 /* ---------- read a recipe in the app: ingredients scaled to your portions, then the method ---------- */
-let rvId = null, rvCook = 4, rvLock = null;
+let rvId = null, rvRid = null, rvCook = 4, rvLock = null;
 function renderRecipe(){
   const b = state.book.find(x=>x.id === rvId);
   if(!b) return;
@@ -3131,24 +3131,59 @@ function renderRecipe(){
   $("rv-meta").innerHTML = [`Makes ${serves}`, b.mins ? `about ${b.mins} min` : "", `${fmt(bookKcal(b))} kcal a portion`, host ? `from <a href="${esc(safeUrl(b.url))}" target="_blank" rel="noopener">${esc(host)}</a>` : ""].filter(Boolean).join(" · ");
   $("rv-portions").textContent = `${rvCook} portion${rvCook===1?"":"s"}`;
   $("rv-add").textContent = "Add to " + weekName(viewKey());
-  $("rv-ings").innerHTML = (b.items||[]).map(i=>{
+  const mv = mealVersion(b, rvRid);
+  $("rv-ings").innerHTML = mv.items.map(i=>{
     const g = (i.grams||0) * f, have = (state.cupboard[i.key]||{}).g || 0;
     const orig = i.line && Math.abs(f - 1) < 0.01 ? i.line : "";
     return `<div class="li"><span class="amt">${fmtG(g >= 10 ? Math.round(g) : g)}</span><div class="grow"><b style="font-weight:500">${esc(titleize(i.key||i.name))}</b>${orig ? `<span class="sub">${esc(orig)}</span>` : ""}</div>${have >= g - 0.5 && g > 0 ? `<span class="pill ok">have</span>` : ""}</div>`;
   }).join("") || `<div class="empty">No ingredients saved.</div>`;
-  const steps = Array.isArray(b.steps) ? b.steps : [];
-  $("rv-steps").innerHTML = steps.length ? steps.map((t,i)=>`<div class="step" data-step="${i}"><i>${i+1}</i><div>${esc(t)}</div></div>`).join("") + `<div class="foot">Tap a step to tick it off as you cook.${Math.abs(f - 1) > 0.01 ? " Amounts written inside the steps are for the original " + serves + " portions." : ""}</div>`
+  const steps = mv.steps;
+  $("rv-steps").innerHTML = steps.length ? steps.map((t,i)=>`<div class="step" data-step="${i}"><i>${i+1}</i><div>${esc(t)}</div></div>`).join("") + `<div class="foot">Tap a step to tick it off as you cook.${mv.swaps.length ? " This meal uses " + esc(mv.swaps.map(x=>titleize(x.to) + " in place of " + titleize(x.from)).join(" and ")) + ", so the ingredients and steps have been changed to match." : ""}${Math.abs(f - 1) > 0.01 ? " Amounts written inside the steps are for the original " + serves + " portions." : ""}</div>`
     : `<div class="list"><div class="empty">This recipe was saved without its method.${host ? " Scan its link again to pick it up, or open the original page." : ""}</div></div>`;
 }
+/* ---------- a planned meal's own version of its recipe ----------
+   If a meal was switched to a same-kind ingredient (chicken breast -> thigh), the recipe shown for THAT meal follows it:
+   ingredients come from the meal, and the method's wording is changed to match. The saved recipe itself is untouched. */
+function swapWords(text, swaps, otherKeys){
+  let t = String(text);
+  const cap = (m, w) => /^[A-Z]/.test(m) ? w.charAt(0).toUpperCase() + w.slice(1) : w;
+  const rx = w => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  for(const sw of swaps){
+    const a = sw.from.replace(/\s*\(.*?\)/g,"").trim(), b = sw.to.replace(/\s*\(.*?\)/g,"").trim();
+    if(!a || !b || a === b) continue;
+    t = t.replace(new RegExp("\\b" + rx(a) + "(e?s)?\\b", "gi"), (m, pl)=>cap(m, b) + (pl && !/s$/.test(b) ? "s" : ""));
+    /* "chicken breast" -> "chicken thigh": a bare "breasts" later in the method means the same thing */
+    const aw = a.split(" "), bw = b.split(" "), diff = aw.length === bw.length ? aw.map((w,i)=>w !== bw[i] ? i : -1).filter(i=>i >= 0) : [];
+    if(diff.length === 1 && aw.length > 1){
+      const from = aw[diff[0]], to = bw[diff[0]];
+      if(from.length > 3 && !(otherKeys||[]).some(k=>k !== sw.from && new RegExp("\\b" + rx(from)).test(k)))
+        t = t.replace(new RegExp("\\b" + rx(from) + "(e?s)?\\b", "gi"), (m, pl)=>cap(m, to) + (pl && !/s$/.test(to) ? "s" : ""));
+    }
+  }
+  return t;
+}
+function mealVersion(b, rid){
+  const steps = Array.isArray(b.steps) ? b.steps : [], r = rid ? state.recipes.find(x=>x.id === rid && x.bid === b.id) : null;
+  if(!r || r.manual || !(r.items||[]).length) return {items: b.items||[], steps, swaps: []};
+  const serves = Math.max(1, b.servings||1), bookKeys = new Set((b.items||[]).map(i=>i.key)), mealKeys = new Set(r.items.map(i=>i.key)), swaps = [];
+  for(const i of b.items||[]){
+    if(mealKeys.has(i.key)) continue;
+    const g = swapGroupOf(i.key), to = g && r.items.find(x=>!bookKeys.has(x.key) && g.keys.includes(x.key));
+    if(to && !swaps.some(x=>x.from === i.key)) swaps.push({from: i.key, to: to.key});
+  }
+  const items = r.items.map(x=>{ const orig = (b.items||[]).find(i=>i.key === x.key); return {key: x.key, name: x.name, grams: (x.gramsPerServing||0) * serves, line: orig ? orig.line : ""}; });
+  return {items, steps: swaps.length ? steps.map(t=>swapWords(t, swaps, [...bookKeys])) : steps, swaps};
+}
 /* ---------- cook mode: one step at a time, with the phone reading it out ---------- */
-let ckId = null, ckAt = 0, ckCook = 1, ckTalk = false, ckLock = null;
+let ckId = null, ckRid = null, ckAt = 0, ckCook = 1, ckTalk = false, ckLock = null;
 function ckPages(){
   const b = state.book.find(x=>x.id === ckId);
   if(!b) return [];
-  const f = ckCook / Math.max(1, b.servings||1);
-  const ings = (b.items||[]).map(i=>{ const g = (i.grams||0) * f; return {amt: fmtG(g >= 10 ? Math.round(g) : g), name: titleize(i.key||i.name)}; });
-  const pages = [{head: "Get everything out", ings, say: "Get everything out. " + ings.map(i=>i.amt + " of " + i.name).join(". ") + "."}];
-  (Array.isArray(b.steps) ? b.steps : []).forEach((t,i,all)=>pages.push({head: `Step ${i+1} of ${all.length}`, text: t, say: `Step ${i+1}. ${t}`}));
+  const f = ckCook / Math.max(1, b.servings||1), mv = mealVersion(b, ckRid);
+  const ings = mv.items.map(i=>{ const g = (i.grams||0) * f; return {amt: fmtG(g >= 10 ? Math.round(g) : g), name: titleize(i.key||i.name)}; });
+  const note = mv.swaps.map(x=>`Using ${titleize(x.to)} in place of ${titleize(x.from)}`).join(". ");
+  const pages = [{head: "Get everything out", ings, note, say: "Get everything out. " + ings.map(i=>i.amt + " of " + i.name).join(". ") + "." + (note ? " " + note + "." : "")}];
+  mv.steps.forEach((t,i,all)=>pages.push({head: `Step ${i+1} of ${all.length}`, text: t, say: `Step ${i+1}. ${t}`}));
   return pages;
 }
 function ckShow(){
@@ -3160,7 +3195,7 @@ function ckShow(){
   $("ck-progress").textContent = `${ckCook} portion${ckCook===1?"":"s"}` + (Math.abs(f - 1) > 0.01 && ckAt > 0 ? ` · amounts written in the steps are for the original ${b.servings}` : "");
   $("ck-bar").style.width = Math.round(100 * ckAt / Math.max(1, pages.length - 1)) + "%";
   $("ck-body").innerHTML = pg.ings
-    ? `<div class="gt" style="margin-top:0">${esc(pg.head)}</div><div class="list">${pg.ings.map(i=>`<div class="li"><span class="amt">${esc(i.amt)}</span><div class="grow"><b style="font-weight:500">${esc(i.name)}</b></div></div>`).join("") || `<div class="empty">No ingredients saved.</div>`}</div>`
+    ? `<div class="gt" style="margin-top:0">${esc(pg.head)}</div><div class="list">${pg.ings.map(i=>`<div class="li"><span class="amt">${esc(i.amt)}</span><div class="grow"><b style="font-weight:500">${esc(i.name)}</b></div></div>`).join("") || `<div class="empty">No ingredients saved.</div>`}</div>${pg.note ? `<div class="foot">${esc(pg.note)} — the steps have been reworded to match.</div>` : ""}`
     : `<div class="ck-step"><span class="n">${esc(pg.head)}</span>${esc(pg.text)}</div>`;
   $("ck-prev").style.visibility = ckAt > 0 ? "" : "hidden";
   $("ck-next").textContent = ckAt === pages.length - 1 ? "Finish" : ckAt === 0 ? "Start cooking" : "Next";
@@ -3169,8 +3204,10 @@ function ckShow(){
 }
 /* the phone's own speech voice (British English where there is one), a sentence at a time so long steps aren't cut off */
 function ckVoice(){
-  const vs = (window.speechSynthesis && speechSynthesis.getVoices()) || [];
-  return vs.find(v=>/en[-_]GB/i.test(v.lang) && /siri/i.test(v.name)) || vs.find(v=>/en[-_]GB/i.test(v.lang) && v.localService) || vs.find(v=>/en[-_]GB/i.test(v.lang)) || vs.find(v=>/^en/i.test(v.lang)) || null;
+  const vs = (window.speechSynthesis && speechSynthesis.getVoices()) || [], gb = vs.filter(v=>/en[-_]GB/i.test(v.lang));
+  const odd = /fiona|moira|tessa|karen|rishi|eddy|flo\b|grandma|grandpa|reed|rocko|sandy|shelley|albert|bad news|bahh|bells|boing|bubbles|cellos|jester|organ|superstar|trinoids|whisper|wobble|zarvox|junior|ralph|fred|kathy/i;
+  for(const n of ["siri","daniel","arthur","martha","serena","kate","oliver","stephanie","jamie","malcolm","google uk english"]){ const v = gb.find(x=>x.name.toLowerCase().includes(n)); if(v) return v; }
+  return gb.find(v=>!odd.test(v.name)) || vs.find(v=>/^en/i.test(v.lang) && !odd.test(v.name)) || gb[0] || vs.find(v=>/^en/i.test(v.lang)) || null;
 }
 /* things a voice trips over: "200g", "1 tbsp", "180C/160C fan", "½" */
 function sayable(t){
@@ -3184,6 +3221,7 @@ function ckSystemSpeak(parts){
   if(!window.speechSynthesis) return;
   speechSynthesis.cancel();
   const v = ckVoice();
+  if(!nv.loading && !nv.failed) nvStat("Reading with the phone's own voice" + (v ? " (" + v.name.replace(/\s*\(.*$/,"") + ")" : "") + ".");
   parts.forEach(part=>{
     const u = new SpeechSynthesisUtterance(part);
     if(v){ u.voice = v; u.lang = v.lang; } else u.lang = "en-GB";
@@ -3258,14 +3296,27 @@ async function handle(d){
       postMessage({type: "ready"});
       return;
     }
-    const ids = await new Promise((res, rej)=>{
+    const phon = accent => new Promise((res, rej)=>{
       const t = setTimeout(()=>rej(new Error("took too long to read the text")), 30000);
+      let got = null;
       createPiperPhonemize({
-        print: l=>{ try{ const j = JSON.parse(l); if(j && j.phoneme_ids){ clearTimeout(t); res(j.phoneme_ids); } }catch(x){} },
+        print: l=>{ try{ const j = JSON.parse(l); if(j && j.phoneme_ids) got = j; }catch(x){} },
         printErr: ()=>{},
         locateFile: f=>f.endsWith(".wasm") ? wasmUrl : f.endsWith(".data") ? dataUrl : f
-      }).then(m=>m.callMain(["-l", cfg.espeak.voice, "--input", JSON.stringify([{text: d.text}]), "--espeak_data", "/espeak-ng-data"])).catch(rej);
+      }).then(m=>{ try{ m.callMain(["-l", accent, "--input", JSON.stringify([{text: d.text}]), "--espeak_data", "/espeak-ng-data"]); }catch(x){} clearTimeout(t); res(got); }).catch(rej);
     });
+    const accent = (cfg.espeak && cfg.espeak.voice) || "en-gb-x-rp";
+    let ph = await phon(accent);
+    if(!ph && accent !== "en-gb-x-rp") ph = await phon("en-gb-x-rp");
+    if(!ph) throw new Error("it couldn't read the text");
+    let ids = ph.phoneme_ids;
+    const map = cfg.phoneme_id_map;
+    if(map && map["^"] && map["_"] && map["$"] && Array.isArray(ph.phonemes)){
+      const mine = [...map["^"]];
+      for(const p of ph.phonemes) if(map[p]) mine.push(...map["_"], ...map[p]);
+      mine.push(...map["_"], ...map["$"]);
+      ids = mine;
+    }
     const inf = cfg.inference || {}, feeds = {
       input: new ort.Tensor("int64", BigInt64Array.from(ids.map(x=>BigInt(x))), [1, ids.length]),
       input_lengths: new ort.Tensor("int64", BigInt64Array.from([BigInt(ids.length)]), [1]),
@@ -3314,7 +3365,7 @@ function nvLoad(id){
       });
       if(nv.worker !== w) return false;
       w.onerror = e=>nvFail(e.message || "it stopped unexpectedly");
-      nv.ready = id; nv.loading = null; nvStat("");
+      nv.ready = id; nv.loading = null; nvStat("The natural voice is ready.");
       return true;
     }catch(e){ if(nv.loadingId === id) nvFail(String(e && e.message || e)); return false; }
   })());
@@ -3341,6 +3392,7 @@ function nvUnlock(){
 }
 async function nvSpeak(parts){
   const run = ++nv.run;
+  nvStat("Reading with " + ((NV_VOICES.find(x=>x[0] === nv.ready) || [,"the natural voice"])[1].split(" — ")[0]) + ", the natural voice.");
   if(window.speechSynthesis) speechSynthesis.cancel();
   if(!nv.audio){ nv.audio = new Audio(); nv.audio.preload = "auto"; }
   try{
@@ -3377,10 +3429,10 @@ function ckTalkSet(on){
   $("ck-say").setAttribute("aria-pressed", String(ckTalk));
   if(!ckTalk){ if(window.speechSynthesis) speechSynthesis.cancel(); nvStop(); }
 }
-async function openCook(id, cook){
+async function openCook(id, cook, rid){
   const b = state.book.find(x=>x.id === id);
   if(!b) return;
-  ckId = id; ckAt = 0; ckCook = cook > 0 ? cook : Math.max(1, b.servings||1);
+  ckId = id; ckRid = rid || null; ckAt = 0; ckCook = cook > 0 ? cook : Math.max(1, b.servings||1);
   ckTalkSet(false);
   nvPicker(); nvStat("");
   ckShow();
@@ -3415,10 +3467,10 @@ document.addEventListener("visibilitychange", async ()=>{
   if(document.visibilityState === "visible" && $("cook-sheet").classList.contains("open") && navigator.wakeLock && !ckLock){ try{ ckLock = await navigator.wakeLock.request("screen"); ckLock.addEventListener("release", ()=>{ ckLock = null; }); }catch(e){} }
 });
 sheetClose["cook-sheet"] = ()=>{ ckTalkSet(false); if(ckLock){ try{ ckLock.release(); }catch(e){} ckLock = null; } };
-function openRecipe(id, cook){
+function openRecipe(id, cook, rid){
   const b = state.book.find(x=>x.id === id);
   if(!b) return;
-  rvId = id; rvCook = cook > 0 ? cook : Math.max(1, b.servings||1);
+  rvId = id; rvRid = rid || null; rvCook = cook > 0 ? cook : Math.max(1, b.servings||1);
   renderRecipe();
   openSheet("recipe-sheet");
 }
@@ -3473,7 +3525,7 @@ $("book-list").addEventListener("click", async e=>{
 });
 $("meals-grid").addEventListener("click", async e=>{
   const rv = e.target.closest("[data-rview]");
-  if(rv){ openRecipe(rv.dataset.rview, +rv.dataset.rcook); return; }
+  if(rv){ openRecipe(rv.dataset.rview, +rv.dataset.rcook, rv.dataset.rid); return; }
   const adj = e.target.closest("[data-adj]"), del = e.target.closest("[data-rdel]");
   if(adj){
     const r = state.recipes.find(x=>x.id === adj.dataset.rid);
@@ -3919,7 +3971,7 @@ $("web-search").onclick = ()=>busy($("web-search"), "Searching…", async ()=>{
   }));
   const list = Object.values(found).sort((a,b)=> b.uses.length - a.uses.length || a.name.localeCompare(b.name)).slice(0, 15);
   $("web-list").innerHTML = list.length ? list.map(m=>`<div class="card" style="margin-bottom:12px"><div data-webph="${esc(m.id)}">${/^https:\/\//.test(m.img) ? `<div class="photos"><figure><img src="${esc(m.img)}" alt="" loading="lazy" onerror="this.closest('figure').remove()"></figure></div>` : ""}</div><div class="webr">
-      <div class="grow" style="min-width:0"><b style="font-size:16px;overflow-wrap:anywhere">${esc(m.name)}</b><div class="small" style="margin-top:2px">Uses your ${esc(m.uses.map(titleize).join(" and "))}</div><div class="small" data-websrc="${esc(m.id)}"></div></div></div>
+      <div class="grow" style="min-width:0"><b style="font-size:16px;overflow-wrap:anywhere">${esc(m.name)}</b><div class="small" style="margin-top:2px">Uses your ${esc(m.uses.map(titleize).join(" and "))}</div><div data-webkcal="${esc(m.id)}"></div><div class="small" data-websrc="${esc(m.id)}"></div></div></div>
       <div class="row" style="margin-top:10px"><button class="btn sm" data-webget="${esc(m.id)}">See ingredients</button><a class="btn sm gray" href="https://www.themealdb.com/meal/${encodeURIComponent(m.id)}" target="_blank" rel="noopener">Open recipe</a></div></div>`).join("")
     : `<div class="list"><div class="empty">No recipes found for those ingredients.</div></div>`;
   /* fill in where each recipe comes from */
@@ -3928,6 +3980,8 @@ $("web-search").onclick = ()=>busy($("web-search"), "Searching…", async ()=>{
       const full = await mealLookup(m.id);
       const el = $("web-list").querySelector(`[data-websrc="${CSS.escape(m.id)}"]`);
       if(el && full) el.textContent = "Source: " + mealSource(full).label;
+      const kc = $("web-list").querySelector(`[data-webkcal="${CSS.escape(m.id)}"]`);
+      if(kc && full) kc.innerHTML = mealKcalHTML(full);
       const ph = $("web-list").querySelector(`[data-webph="${CSS.escape(m.id)}"]`);
       if(ph && full) ph.innerHTML = photosHTML(full);
     }catch(e){}
@@ -3974,6 +4028,16 @@ function mealItems(m){
   for(let i=1;i<=20;i++){ const ing = String(m["strIngredient"+i]||"").trim(), ms = String(m["strMeasure"+i]||"").trim(); if(ing) lines.push((ms ? ms + " " : "") + ing); }
   return lines.map(l=>parseQtyLine(l)).filter(x=>x && x.name && !JUNK_ONLY.test(x.name));
 }
+/* search results don't say how many they serve, so calories are shown for the usual 4 portions, with the whole-recipe figure beside it */
+function mealKcalHTML(m){
+  const its = mealItems(m).filter(x=>!x.skip && x.grams > 0);
+  let kcal = 0, known = 0;
+  for(const it of its){ const f = foodFor(mergeKey(it.name), it.grams); if(f.known){ kcal += f.kcal; known++; } }
+  if(!known || kcal < 40) return "";
+  const per = Math.round(kcal / 4 / 10) * 10, me = myImpact(per);
+  return `<div class="small" style="margin-top:3px;color:var(--ink)"><b>About ${fmt(per)} kcal a portion</b> if it serves 4 · ${fmt(Math.round(kcal / 10) * 10)} kcal for the whole recipe${known < its.length ? ` · ${its.length - known} ingredient${its.length - known === 1 ? "" : "s"} not counted` : ""}</div>`
+    + (me ? `<div class="small" style="color:var(--tint);font-weight:600">For you: ${esc(me)}</div>` : "");
+}
 function mealToReview(m){
   const items = mealItems(m);
   if(!items.length) throw new Error("That recipe has no ingredient list.");
@@ -4013,6 +4077,7 @@ $("find-go").onclick = ()=>busy($("find-go"), "Searching…", async ()=>{
     return `<div class="card" style="margin-bottom:12px">${photosHTML(m)}<div class="webr">
       <div class="grow" style="min-width:0"><b style="font-size:16px;overflow-wrap:anywhere">${esc(m.strMeal)}</b>
         <div class="small" style="margin-top:2px">${esc([m.strArea, m.strCategory].filter(Boolean).join(" · "))}${n ? " · " + n + " ingredients" : ""}</div>
+        ${mealKcalHTML(m)}
         <div class="small">Source: <a href="${esc(src.url)}" target="_blank" rel="noopener">${esc(src.label)}</a></div></div></div>
       <div class="row" style="margin-top:10px"><button class="btn sm" data-finduse="${esc(m.idMeal)}">Use this recipe</button></div></div>`;
   }).join("") : `<div class="list"><div class="empty">Nothing found for “${esc(q)}”. Try a simpler name, or paste a recipe link in the Link tab.</div></div>`;

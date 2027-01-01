@@ -292,6 +292,9 @@ a.btn{text-decoration:none}
 select.loc{width:auto;min-height:34px;padding:4px 30px 4px 12px;font-size:14px;font-weight:600;border-radius:17px;flex:none}
 #cup-items .gt{margin-top:18px}
 #pane-cup .qty span{font-size:13px}
+
+.webr{display:flex;gap:12px;align-items:center}
+.webr img{width:64px;height:64px;border-radius:12px;object-fit:cover;flex:none;background:var(--fill)}
 </style>
 </head>
 <body>
@@ -392,6 +395,11 @@ select.loc{width:auto;min-height:34px;padding:4px 30px 4px 12px;font-size:14px;f
   <div class="list" id="cal-grid"></div>
   <div class="foot" id="cal-un"></div>
 
+  <div id="swap-wrap" hidden>
+    <div class="gt">Simplify the shop</div>
+    <div id="swap-list"></div>
+  </div>
+
   <div class="gt">Meals</div>
   <div id="meals-grid"></div>
 
@@ -405,6 +413,7 @@ select.loc{width:auto;min-height:34px;padding:4px 30px 4px 12px;font-size:14px;f
 
 <!-- ================= SHOP ================= -->
 <section class="tab" id="tab-shop" data-title="Shopping">
+  <button class="btn gray block" id="make-open" type="button" style="margin-bottom:14px">Buy less: use up what's left over</button>
   <div class="seg" id="shop-mode" style="margin-bottom:14px"><button type="button" data-v="list" class="on">To buy</button><button type="button" data-v="cup">In stock</button></div>
 
   <div id="pane-list">
@@ -465,6 +474,7 @@ select.loc{width:auto;min-height:34px;padding:4px 30px 4px 12px;font-size:14px;f
     <button class="btn grow" id="rec-scan" type="button">Scan a recipe</button>
     <button class="btn gray grow" id="rec-suggest" type="button">Suggest a meal</button>
   </div>
+  <button class="btn gray block" id="make-open2" type="button" style="margin-bottom:14px">Buy less: what uses up my leftovers?</button>
   <div class="seg" id="rec-mode" style="margin-bottom:14px"><button type="button" data-v="book" class="on">Recipe book</button><button type="button" data-v="ideas">Ideas to vote on</button></div>
   <div id="pane-book">
     <input type="text" id="book-search" placeholder="Search your saved recipes" autocomplete="off">
@@ -697,6 +707,26 @@ select.loc{width:auto;min-height:34px;padding:4px 30px 4px 12px;font-size:14px;f
   <div id="pair-qr" style="background:#fff;border-radius:16px;padding:14px;margin:14px auto;max-width:320px"></div>
   <button class="btn gray block" id="pair-copy" type="button">Copy setup link instead</button>
   <div class="note warn">This code contains your GitHub key. Anyone who gets it can read and change your GitHub repos, so only show or send it to your own devices and people you trust. Never post it anywhere.</div>
+</div></div>
+
+<!-- ================= SHEET: what can I cook ================= -->
+<div class="sheet-wrap" id="make-sheet"><div class="sheet" role="dialog" aria-label="What can I cook">
+  <div class="grab"></div>
+  <div class="sheet-h"><h2>Buy less</h2><button class="btn plain" data-close type="button">Done</button></div>
+  <div id="left-wrap" hidden>
+    <div class="gt" style="margin-top:4px">You'll have these left over</div>
+    <div class="small" style="margin:0 4px 10px">Shops sell in packs, so this week's shop leaves some spare. These saved recipes would use it up instead of it going to waste.</div>
+    <div id="left-list"></div>
+  </div>
+  <div class="gt" id="make-title">Recipes that need little or no extra shopping</div>
+  <div class="small" id="make-intro" style="margin:0 4px"></div>
+  <div id="make-list" style="margin-top:12px"></div>
+  <div class="gt">Find new recipes online</div>
+  <div class="small" style="margin:0 4px 10px" id="web-intro">Search the internet for recipes that use what you'll have left over.</div>
+  <button class="btn block" id="web-search" type="button">Search for recipes using my leftovers</button>
+  <div class="row" style="margin-top:10px"><a class="btn gray grow" id="web-bbc" target="_blank" rel="noopener">BBC Good Food</a><a class="btn gray grow" id="web-google" target="_blank" rel="noopener">Google</a></div>
+  <div class="small" style="margin:8px 4px 0">The two site buttons open a search in your browser. Copy the link of a recipe you like and paste it into Add recipe.</div>
+  <div id="web-list" style="margin-top:12px"></div>
 </div></div>
 
 <!-- ================= SHEET: confirm ================= -->
@@ -1321,6 +1351,7 @@ function parseQtyLine(line){
     let g = COUNT_G[unit] != null ? COUNT_G[unit] : 100;
     if(fd && fd.unitG && /^(clove|slice|rasher|stick|stalk|rib|piece|fillet|leaf|sheet|square|head|ear)$/.test(unit)) g = fd.unitG;
     else if(fd && fd.packG && /^(tin|can|jar|bottle|carton|package|pkg|packet|pack|bag|box|tub|pot|block)$/.test(unit)) g = fd.packG;
+    if(unit === "sheet" && /pastry/i.test(m[2])) g = 320;
     return done(m[2], qty * g, true, unit);
   }
   /* 2 onions, 3 eggs — count × typical unit weight */
@@ -1614,6 +1645,145 @@ function runningLow(s){
   }
   return out.sort((a,b)=>b.buys - a.buys || a.key.localeCompare(b.key));
 }
+/* ---------- interchangeable foods ----------
+   Foods a cook would happily swap for each other, so a week can use one instead of two. */
+const SWAP_GROUPS = [
+  ["chicken", ["chicken breast","chicken thigh"]],
+  ["mince", ["beef mince (lean)","beef mince (regular)","turkey mince","pork mince","lamb mince"]],
+  ["steak", ["beef sirloin steak","beef ribeye","beef fillet"]],
+  ["stewing beef", ["beef braising steak","beef shank"]],
+  ["lamb", ["lamb leg","lamb shoulder"]],
+  ["pork", ["pork chop","pork loin"]],
+  ["white fish", ["cod","haddock","sea bass"]],
+  ["prawns", ["prawns","shrimp"]],
+  ["milk", ["milk","milk (semi-skimmed)","milk (skimmed)","oat milk","almond milk","soy milk"]],
+  ["cream", ["double cream","single cream","creme fraiche","sour cream"]],
+  ["yoghurt", ["greek yoghurt","natural yoghurt","skyr"]],
+  ["hard cheese", ["cheddar cheese","red leicester"]],
+  ["stock", ["chicken stock","beef stock","vegetable stock"]],
+  ["cooking oil", ["olive oil","sunflower oil","rapeseed oil"]],
+  ["tinned tomatoes", ["chopped tomatoes","tinned tomatoes","passata"]],
+  ["beans", ["kidney beans (canned)","black beans (canned)","cannellini beans","butter beans"]],
+  ["onions", ["onion","shallot"]],
+  ["bread", ["bread","wholemeal bread","seeded bread"]],
+  ["tofu", ["tofu","firm tofu"]],
+  ["tuna", ["tuna (canned)","tuna steaks"]]
+].map(([label, keys])=>({label, keys: keys.filter(k=>DB[k])})).filter(g=>g.keys.length > 1);
+function swapGroupOf(key){ return SWAP_GROUPS.find(g=>g.keys.includes(key)) || null; }
+/* places where this week uses two of a kind, or uses one while a different one is already in stock */
+function weekSwaps(s){
+  const need = weekNeeds(s.recipes), cup = s.cupboard||{}, out = [];
+  for(const g of SWAP_GROUPS){
+    const used = g.keys.filter(k=>need[k] > 0).map(k=>({key:k, g: need[k], have: (cup[k] && +cup[k].g) || 0}));
+    if(!used.length) continue;
+    const stock = g.keys.filter(k=>!(need[k] > 0) && cup[k] && +cup[k].g > 0).map(k=>({key:k, g: +cup[k].g}));
+    const short = used.some(u=>u.have < u.g);
+    if(used.length > 1 || (stock.length && short)) out.push({label: g.label, used, stock, options: used.map(u=>u.key).concat(stock.map(x=>x.key))});
+  }
+  return out;
+}
+/* make every meal this week use one member of a group */
+function swapWeekTo(s, label, key){
+  const g = SWAP_GROUPS.find(x=>x.label === label);
+  if(!g || !g.keys.includes(key)) return 0;
+  let n = 0;
+  for(const r of s.recipes||[]) for(const it of (r.items||[])) if(g.keys.includes(it.key) && it.key !== key){ it.key = key; it.name = key; n++; }
+  return n;
+}
+/* for one ingredient about to be added: a same-kind food already planned or in stock */
+function swapHint(s, key){
+  const g = swapGroupOf(key);
+  if(!g) return null;
+  const need = weekNeeds(s.recipes), cup = s.cupboard||{};
+  for(const k of g.keys){ if(k !== key && need[k] > 0) return {key:k, why:"week"}; }
+  for(const k of g.keys){ if(k !== key && cup[k] && +cup[k].g > 0) return {key:k, why:"stock", g:+cup[k].g}; }
+  return null;
+}
+
+/* ---------- pack sizes & leftovers ----------
+   Typical UK supermarket pack sizes (grams / ml). Used only to estimate what will be left over;
+   once you tick an item with the real pack weight, or scan it, the app uses that instead. */
+const TYPICAL_PACK = {"chicken breast":650,"chicken thigh":650,"beef mince (lean)":500,"beef mince (regular)":500,"turkey mince":500,"pork mince":500,"lamb mince":500,
+  "bacon":300,"sausages":454,"ham":120,"chorizo":225,"salmon":240,"cod":260,"prawns":165,"eggs":300,"milk":1136,"milk (semi-skimmed)":1136,"milk (skimmed)":1136,
+  "double cream":300,"single cream":300,"creme fraiche":300,"sour cream":300,"greek yoghurt":500,"natural yoghurt":500,"cream cheese":180,"cheddar cheese":350,"mozzarella":125,
+  "feta":200,"parmesan":170,"halloumi":225,"butter":250,"chopped tomatoes":400,"tinned tomatoes":400,"passata":500,"tomato puree":200,"coconut milk":400,
+  "kidney beans (canned)":400,"black beans (canned)":400,"chickpeas (canned)":400,"butter beans":400,"baked beans":415,"sweetcorn (canned)":325,"tuna (canned)":145,
+  "rice (dry)":1000,"pasta (dry)":500,"noodles (dry)":250,"couscous (dry)":500,"flour":1500,"oats":1000,"bread":800,"wholemeal bread":800,"flour tortilla":496,
+  "onion":1000,"potatoes":2000,"sweet potato":1000,"carrots":1000,"mushrooms":250,"spinach":200,"broccoli":350,"red pepper":480,"courgette":500,"tomatoes":360,
+  "cucumber":300,"celery":350,"leek":500,"spring onion":100,"garlic":120,"ginger":100,"frozen peas":900,"mixed frozen veg":1000,"green beans":220,"cauliflower":500,
+  "lemon":240,"lime":180,"banana":750,"apple":750,"blueberries":150,"strawberries":400,"olive oil":500,"sunflower oil":1000,"rapeseed oil":1000,"soy sauce":150,
+  "honey":340,"peanut butter":340,"mayonnaise":400,"ketchup":460,"pesto":190,"hummus":200,"chicken stock":500,"beef stock":500,"tofu":300,"firm tofu":280};
+function packFor(s, key){
+  const c = (s.cupboard||{})[key], fd = food(key);
+  if(c && +c.pack > 0) return {g: +c.pack, known: true};
+  if(fd && +fd.packG > 0) return {g: +fd.packG, known: true};
+  if(TYPICAL_PACK[key]) return {g: TYPICAL_PACK[key], known: false};
+  return null;
+}
+/* for each thing on the list: how many packs, and what's left after this week's meals */
+function shopPacks(s){
+  return orderPlan(s).map(r=>{
+    const p = packFor(s, r.key);
+    if(!p || !(r.buy > 0)) return Object.assign({pack: null, packs: 0, total: r.buy, spare: 0}, r);
+    const packs = Math.max(1, Math.ceil((r.buy - 0.5) / p.g));
+    return Object.assign({pack: p.g, packKnown: p.known, packs, total: packs * p.g, spare: Math.max(0, packs * p.g - r.buy)}, r);
+  });
+}
+/* what you'll have spare once this week is cooked, and which saved recipes would use it up */
+function leftovers(s){
+  const need = weekNeeds(s.recipes), cup = s.cupboard||{}, out = [], seen = new Set();
+  const inWeek = new Set((s.recipes||[]).map(r=>r.bid).filter(Boolean));
+  const usesOf = key => {
+    const g = swapGroupOf(key), keys = g ? g.keys : [key], list = [];
+    for(const b of s.book||[]){
+      if(b.manual || inWeek.has(b.id)) continue;
+      const it = (b.items||[]).find(i=>keys.includes(i.key));
+      if(it && +it.grams >= 10) list.push({id: b.id, name: b.name, grams: +it.grams, as: it.key});
+    }
+    return list;
+  };
+  for(const r of shopPacks(s)){
+    if(family(r.key) || !r.pack) continue;
+    if(r.spare >= Math.max(30, 0.15 * r.pack)){ seen.add(r.key); out.push({key: r.key, spare: Math.round(r.spare), from: "pack", pack: r.pack, packs: r.packs, packKnown: r.packKnown, need: r.buy, uses: usesOf(r.key)}); }
+  }
+  for(const [k,c] of Object.entries(cup)){
+    if(seen.has(k) || family(k) || (s.bought||{})[k] === undefined && !(+c.g > 0)) continue;
+    const after = (+c.g||0) - (need[k]||0);
+    if(after >= 50 && placeFor(s, k) === "fridge") out.push({key: k, spare: Math.round(after), from: "stock", uses: usesOf(k)});
+  }
+  return out.sort((a,b)=> (b.uses.length > 0) - (a.uses.length > 0) || b.spare - a.spare);
+}
+
+/* ---------- what can I cook? ----------
+   Checks every saved recipe against what you have (stock, plus what's on the shopping list),
+   after taking out what this week's meals already need. */
+function canMake(s){
+  const need = weekNeeds(s.recipes), cup = s.cupboard||{}, avail = {};
+  for(const [k,c] of Object.entries(cup)) avail[k] = (avail[k]||0) + (+c.g||0);
+  for(const r of shopPacks(s)) avail[r.key] = (avail[r.key]||0) + r.total;        // about to be bought, in whole packs
+  for(const [k,g] of Object.entries(need)) avail[k] = (avail[k]||0) - g;           // already spoken for
+  const out = [];
+  for(const b of s.book||[]){
+    if(b.manual || !(b.items||[]).length) continue;
+    const missing = [], swaps = [];
+    let covered = 0, total = 0;
+    for(const it of b.items){
+      const want = +it.grams||0;
+      if(family(it.key) || want < 10){ continue; }                                  // herbs, spices and pinches: assumed to hand
+      total++;
+      const have = Math.max(0, avail[it.key]||0);
+      if(have >= want - 0.5){ covered++; continue; }
+      const g = swapGroupOf(it.key);
+      const alt = g ? g.keys.find(k=>k !== it.key && (avail[k]||0) >= want - 0.5) : null;
+      if(alt){ covered++; swaps.push({key: it.key, use: alt}); continue; }
+      missing.push({key: it.key, short: Math.ceil(want - have), want});
+    }
+    if(!total) continue;
+    out.push({id: b.id, name: b.name, covered, total, missing, swaps, ready: missing.length === 0, inWeek: (s.recipes||[]).some(r=>r.bid === b.id)});
+  }
+  return out.sort((a,b)=> (b.ready - a.ready) || (a.missing.length - b.missing.length) || (b.covered/b.total - a.covered/a.total) || a.name.localeCompare(b.name));
+}
+
 /* where a food normally lives: "fridge", "freezer" or "cupboard" (the user can move any item) */
 const PLACE_FREEZER = /\bfrozen\b|ice cream|\bice\b|fish fingers|nuggets|hash browns|magnum|onion rings|sorbet|ice lolly/;
 const PLACE_SHELF = /canned|tinned|chopped tomatoes|sun-dried|baked beans|\btin\b|\(dry\)|\bdried\b|powder|granules|coconut (?:milk|cream|oil|water)|peanut butter|almond butter|nut butter|condensed|evaporated|cream of|cocoa butter|butter beans|butternut|milk chocolate|long[\s-]life|uht|stock|sauce|paste|puree|passata|ketchup|chutney|jam|honey|syrup|vinegar|\boil\b|flour|sugar|rice|pasta|noodles|oats|cereal|lentils|chickpeas|beans|crisps|biscuit|chocolate|nuts?\b|seeds?\b|spice|herbs \(|dried herbs|salt|wine|beer|cider|vodka|gin|whisky|rum|cola|lemonade|squash|tea|coffee|bread|bagel|wrap|tortilla|pitta|naan|crumpet|cracker|oatcakes|rice cakes|potato|onion$|^onion|shallot|garlic|banana|squash$/;
@@ -2339,8 +2509,36 @@ function renderWeek(){
   const h = state.history;
   $("week-note").textContent = "Closing the week saves its totals to history, takes what the meals used out of your stock, and clears the plan. Recipes stay in your recipe book." + (h.length ? ` ${h.length} week${h.length>1?"s":""} closed so far.` : "");
   $("wk-spread").hidden = !un;
+  renderSwaps();
   renderBook();
 }
+/* "this week uses chicken breast and chicken thigh — make it all one?" */
+function swapSig(x){ return x.label + ":" + x.options.slice().sort().join("|"); }
+function renderSwaps(){
+  const skip = LS.get("mealprep-swap-skip", {}) || {};
+  const list = weekSwaps(state).filter(x=>!skip[swapSig(x)]);
+  $("swap-wrap").hidden = !list.length;
+  $("swap-list").innerHTML = list.map(x=>{
+    const uses = x.used.map(u=>`${titleize(u.key)} (${fmtG(u.g)})`).join(" and ");
+    const text = x.used.length > 1 ? `This week uses ${uses}.` + (x.stock.length ? ` You also have ${x.stock.map(k=>`${fmtG(k.g)} of ${titleize(k.key)}`).join(" and ")} in stock.` : "")
+      : `This week uses ${uses}, and you already have ${x.stock.map(k=>`${fmtG(k.g)} of ${titleize(k.key)}`).join(" and ")} in stock.`;
+    return `<div class="card" style="margin-bottom:12px"><div class="small" style="color:var(--ink);font-size:15px">${esc(text)} Use one for everything?</div>
+      <div class="row" style="margin-top:10px">${x.options.map(k=>`<button class="btn sm" data-swapto="${esc(k)}" data-swapg="${esc(x.label)}">All ${esc(titleize(k))}</button>`).join("")}
+      <button class="btn sm gray" data-swapskip="${esc(swapSig(x))}">Keep as it is</button></div></div>`;
+  }).join("");
+}
+$("swap-list").addEventListener("click", e=>{
+  const to = e.target.closest("[data-swapto]"), sk = e.target.closest("[data-swapskip]");
+  if(to){
+    const n = swapWeekTo(state, to.dataset.swapg, to.dataset.swapto);
+    save(); renderWeek(); renderShop(); renderToday(); renderPlan();
+    toast("Changed", `${n} ingredient${n===1?"":"s"} switched to ${titleize(to.dataset.swapto)}. Calories and the shopping list are updated; your saved recipes are untouched.`, "🔁");
+  } else if(sk){
+    const skip = LS.get("mealprep-swap-skip", {}) || {};
+    skip[sk.dataset.swapskip] = 1; LS.set("mealprep-swap-skip", skip);
+    renderSwaps();
+  }
+});
 /* put meals that have no day onto the free days, from today onwards */
 $("wk-spread").onclick = ()=>{
   const todayIdx = (new Date().getDay()+6)%7;
@@ -2498,7 +2696,7 @@ function sainsUrl(k){ return "https://www.sainsburys.co.uk/gol-ui/SearchResults/
 let shopMode = "list";
 segInit("shop-mode", v=>{ shopMode = v; $("pane-list").hidden = v !== "list"; $("pane-cup").hidden = v !== "cup"; });
 function renderShop(){
-  const rows = orderPlan(state);
+  const rows = shopPacks(state);
   const badge = $("shop-badge");
   badge.hidden = !rows.length; badge.textContent = rows.length;
   const got = Object.keys(state.bought).sort();
@@ -2511,6 +2709,7 @@ function renderShop(){
     if(r.need > 0) why.push(`meals use ${fmtG(r.need)}` + (r.have > 0 ? `, you have ${fmtG(r.have)}` : ""));
     if(r.low) why.push(`running low (keep ${fmtG(r.min)})`);
     if(!why.length) why.push("added by you");
+    if(r.pack && r.spare >= Math.max(30, 0.15 * r.pack)) why.push(`${r.packs} × ${fmtG(r.pack)} pack leaves ${fmtG(r.spare)} spare`);
     return `<div class="li"><button class="chk" data-got="${esc(k)}" aria-label="Tick ${esc(k)}" aria-pressed="false">${ICON.check}</button>
       <div class="grow"><b>${esc(titleize(k))}</b><span class="sub">${esc(why.join(" · "))}</span>
         <span class="sub">${[kcalNote(k, r.buy), `<a href="${esc(sainsUrl(k))}" target="sainsburys" rel="noopener">Sainsbury's</a>`].filter(Boolean).join(" · ")}</span></div>
@@ -2672,6 +2871,111 @@ $("cup-items").addEventListener("change", e=>{
   save(); setTimeout(renderShop, 0);
 });
 
+/* what can I cook: checks the recipe book against stock + shopping list */
+function renderLeft(){
+  const list = leftovers(state);
+  $("left-wrap").hidden = !list.length;
+  $("left-list").innerHTML = list.map(x=>{
+    const how = x.from === "pack" ? `${x.packs} × ${fmtG(x.pack)} ${x.packKnown ? "pack" : "pack (typical size)"} for the ${fmtG(x.need)} you need` : "already in your fridge after this week's meals";
+    const uses = x.uses.length ? x.uses.slice(0, 4).map(r=>`<div class="row" style="flex-wrap:nowrap;margin-top:8px"><div class="grow small" style="color:var(--ink);font-size:15px">${esc(r.name)} <span class="small">uses ${fmtG(r.grams)}${r.as !== x.key ? " of " + esc(titleize(r.as)) + " — yours would do" : ""}</span></div><button class="btn sm" data-makeadd="${esc(r.id)}" data-useas="${esc(x.key)}" data-usefor="${esc(r.as)}">Add</button></div>`).join("")
+      : `<div class="small" style="margin-top:6px">None of your saved recipes use this yet.</div>`;
+    return `<div class="card" style="margin-bottom:12px"><div class="row" style="flex-wrap:nowrap;align-items:flex-start"><div class="grow"><b style="font-size:17px">${esc(titleize(x.key))}</b><div class="small" style="margin-top:2px">${esc(how)}</div></div><span class="pill need">${fmtG(x.spare)} spare</span></div>${uses}</div>`;
+  }).join("");
+}
+function renderMake(){
+  renderLeft();
+  const list = canMake(state).filter(x=>!x.inWeek);      // meals already planned aren't suggestions
+  const ready = list.filter(x=>x.ready).length;
+  $("make-intro").textContent = !state.book.length ? "" : `Checked ${list.length} saved recipe${list.length===1?"":"s"} against what's in your fridge, freezer and cupboard, plus what's on your shopping list, after this week's meals have taken their share. ${ready ? ready + " can be made with no extra shopping." : "None can be made without a little more shopping."} Whole packs are counted, so spare from this week's shop is included. Herbs, spices and pinches are assumed to be to hand.`;
+  $("make-list").innerHTML = list.length ? list.map(x=>{
+    const id = esc(x.id);
+    const status = x.ready ? `<span class="pill ok">You have everything</span>` : `<span class="pill need">${x.missing.length} to get</span>`;
+    const miss = x.missing.length ? `<div class="small" style="margin-top:6px"><b>Need:</b> ${x.missing.map(m=>`${esc(titleize(m.key))} ${fmtG(m.short)}`).join(" · ")}</div>` : "";
+    const sw = x.swaps.length ? `<div class="small" style="margin-top:4px;color:var(--tint)">${x.swaps.map(w=>`Uses your ${esc(titleize(w.use))} in place of ${esc(titleize(w.key))}`).join(" · ")}</div>` : "";
+    return `<div class="card" style="margin-bottom:12px"><div class="row" style="flex-wrap:nowrap;align-items:flex-start"><div class="grow"><b style="font-size:17px;overflow-wrap:anywhere">${esc(x.name)}</b>
+        <div class="small" style="margin-top:2px">${x.covered} of ${x.total} main ingredients covered${x.inWeek ? " · already in this week" : ""}</div></div>${status}</div>
+      ${miss}${sw}
+      <div class="row" style="margin-top:10px"><button class="btn sm" data-makeadd="${id}">${x.ready ? "Add to this week" : "Add to week + list what's missing"}</button></div></div>`;
+  }).join("") : `<div class="list"><div class="empty">${state.book.length ? "Your saved recipes have no ingredient lists to check." : "No saved recipes yet. Scan a few recipes first and this will tell you which ones you can make."}</div></div>`;
+}
+/* search the internet (TheMealDB's free recipe database) for recipes using the leftovers */
+const MEALDB = "https://www.themealdb.com/api/json/v1/1/";
+const WEB_TERM = {"beef mince (lean)":"minced beef","beef mince (regular)":"minced beef","turkey mince":"turkey mince","pork mince":"minced pork","lamb mince":"lamb mince",
+  "rice (dry)":"rice","rice (cooked)":"rice","pasta (dry)":"pasta","noodles (dry)":"noodles","chickpeas (canned)":"chickpeas","kidney beans (canned)":"kidney beans",
+  "black beans (canned)":"black beans","tuna (canned)":"tuna","sweetcorn (canned)":"sweetcorn","cheddar cheese":"cheddar cheese","red pepper":"red pepper","eggs":"eggs",
+  "milk (semi-skimmed)":"milk","milk (skimmed)":"milk","natural yoghurt":"yogurt","greek yoghurt":"greek yogurt","chopped tomatoes":"chopped tomatoes","tinned tomatoes":"chopped tomatoes",
+  "frozen peas":"peas","potatoes":"potatoes","onion":"onion","carrots":"carrots","mushrooms":"mushrooms","tomatoes":"tomatoes","spring onion":"spring onions"};
+function webTerms(){
+  /* what's spare after this week first; if nothing, fall back to what's in the fridge */
+  let keys = leftovers(state).map(x=>x.key);
+  if(!keys.length) keys = Object.keys(state.cupboard).filter(k=>(+state.cupboard[k].g||0) > 0 && placeFor(state, k) === "fridge" && !family(k));
+  return [...new Set(keys)].slice(0, 6).map(k=>({key: k, term: WEB_TERM[k] || k.replace(/\s*\(.*?\)/g,"")}));
+}
+function renderWebLinks(){
+  const t = webTerms();
+  const q = t.map(x=>x.term).slice(0, 4).join(" ");
+  $("web-intro").textContent = t.length ? `Searches for recipes that use: ${t.map(x=>titleize(x.key)).join(", ")}.` : "Nothing is left over yet. Add a meal to the week or put some food in stock, then search.";
+  $("web-search").disabled = !t.length;
+  $("web-bbc").href = "https://www.bbcgoodfood.com/search?q=" + encodeURIComponent(q || "dinner");
+  $("web-google").href = "https://www.google.com/search?q=" + encodeURIComponent("recipe with " + (q || "leftovers"));
+}
+$("web-search").onclick = ()=>busy($("web-search"), "Searching…", async ()=>{
+  const terms = webTerms();
+  if(!terms.length) return;
+  const found = {};
+  await Promise.all(terms.map(async t=>{
+    for(const q of [t.term, t.term.split(" ").pop()]){
+      try{
+        const r = await fetch(MEALDB + "filter.php?i=" + encodeURIComponent(q.replace(/ /g,"_")));
+        if(!r.ok) continue;
+        const j = await r.json();
+        if(j && Array.isArray(j.meals) && j.meals.length){
+          for(const m of j.meals){ const f = found[m.idMeal] = found[m.idMeal] || {id: String(m.idMeal), name: String(m.strMeal||""), img: String(m.strMealThumb||""), uses: []}; if(!f.uses.includes(t.key)) f.uses.push(t.key); }
+          break;
+        }
+      }catch(e){ if(e.message === "Failed to fetch") throw new Error("Couldn't reach the recipe database — check your connection, or use the BBC Good Food and Google buttons."); }
+    }
+  }));
+  const list = Object.values(found).sort((a,b)=> b.uses.length - a.uses.length || a.name.localeCompare(b.name)).slice(0, 15);
+  $("web-list").innerHTML = list.length ? list.map(m=>`<div class="card" style="margin-bottom:12px"><div class="webr">${/^https:\/\//.test(m.img) ? `<img src="${esc(m.img)}/preview" alt="" loading="lazy">` : ""}
+      <div class="grow" style="min-width:0"><b style="font-size:16px;overflow-wrap:anywhere">${esc(m.name)}</b><div class="small" style="margin-top:2px">Uses your ${esc(m.uses.map(titleize).join(" and "))}</div></div></div>
+      <div class="row" style="margin-top:10px"><button class="btn sm" data-webget="${esc(m.id)}">See ingredients</button><a class="btn sm gray" href="https://www.themealdb.com/meal/${encodeURIComponent(m.id)}" target="_blank" rel="noopener">Open recipe</a></div></div>`).join("")
+    : `<div class="list"><div class="empty">No recipes found for those. Try the BBC Good Food or Google buttons.</div></div>`;
+});
+$("web-list").addEventListener("click", e=>{
+  const b = e.target.closest("[data-webget]");
+  if(!b) return;
+  busy(b, "Loading…", async ()=>{
+    const r = await fetch(MEALDB + "lookup.php?i=" + encodeURIComponent(b.dataset.webget));
+    const j = r.ok ? await r.json() : null;
+    const m = j && j.meals && j.meals[0];
+    if(!m) throw new Error("That recipe couldn't be loaded.");
+    const lines = [];
+    for(let i=1;i<=20;i++){ const ing = String(m["strIngredient"+i]||"").trim(), ms = String(m["strMeasure"+i]||"").trim(); if(ing) lines.push((ms ? ms + " " : "") + ing); }
+    const items = lines.map(l=>parseQtyLine(l)).filter(x=>x && x.name && !JUNK_ONLY.test(x.name));
+    if(!items.length) throw new Error("That recipe has no ingredient list.");
+    closeSheet("make-sheet");
+    openScan("");
+    startReview({name: String(m.strMeal||"Recipe"), servings: 4, servingsFound: false, items}, safeUrl(m.strSource) || "https://www.themealdb.com/meal/" + encodeURIComponent(b.dataset.webget));
+  });
+});
+["make-open","make-open2"].forEach(id=>{ $(id).onclick = ()=>{ renderMake(); renderWebLinks(); $("web-list").innerHTML = ""; openSheet("make-sheet"); }; });
+$("make-sheet").addEventListener("click", e=>{
+  const b = e.target.closest("[data-makeadd]");
+  if(!b) return;
+  const bk = state.book.find(x=>x.id === b.dataset.makeadd);
+  if(!bk) return;
+  const info = canMake(state).find(x=>x.id === bk.id);
+  const r = weekFromBook(bk);
+  /* added to use up a leftover: cook it with the thing you actually have spare */
+  if(b.dataset.useas && b.dataset.usefor && b.dataset.useas !== b.dataset.usefor) for(const it of r.items) if(it.key === b.dataset.usefor){ it.key = b.dataset.useas; it.name = b.dataset.useas; }
+  /* where you have a close substitute instead, plan the meal with that */
+  if(info) for(const w of info.swaps) for(const it of r.items) if(it.key === w.key){ it.key = w.use; it.name = w.use; }
+  state.recipes.push(r);
+  save(); renderAll(); renderMake();
+  toast("Added to this week", info && info.missing.length ? `${bk.name} — ${info.missing.length} item${info.missing.length===1?"":"s"} added to the shopping list.` : `${bk.name} — nothing extra to buy.`, "🍽️");
+});
+
 /* guided shop: one item at a time on Sainsbury's, ticked off here with the pack size */
 let ssQueue = [], ssDone = 0, ssTotal = 0;
 function ssShow(){
@@ -2809,7 +3113,8 @@ function renderReview(){
     const key = findInDB(it.name), kc = key ? dbKcal100(key) : null;
     return `<div class="rv"><button class="chk${it.on?" on":""}" data-ri="${i}" aria-label="Include ${esc(it.name)}" aria-pressed="${it.on}">${ICON.check}</button>
       <div class="grow"><input type="text" value="${esc(titleize(it.name))}" data-rn="${i}" aria-label="Ingredient name">
-        <span class="small" data-rk="${i}" style="display:block;margin:3px 2px 0">${kc != null ? `${esc(titleize(key))} · ${kc} kcal/100 g` : "No calorie data for this"}${it.guess ? " · weight estimated" : ""}</span></div>
+        <span class="small" data-rk="${i}" style="display:block;margin:3px 2px 0">${kc != null ? `${esc(titleize(key))} · ${kc} kcal/100 g` : "No calorie data for this"}${it.guess ? " · weight estimated" : ""}</span>
+        ${(h=>h ? `<button class="btn sm gray" data-rswap="${i}" data-rto="${esc(h.key)}" style="margin-top:6px;white-space:normal;height:auto;padding:6px 12px;text-align:left">${h.why === "week" ? "This week already uses" : "You have"} ${esc(titleize(h.key))}${h.why === "stock" ? " in stock" : ""} — use that instead</button>` : "")(key ? swapHint(state, key) : null)}</div>
       <div class="qty"><input type="number" min="0" step="any" inputmode="decimal" value="${it.grams}" data-rg="${i}" aria-label="Grams"><span>g</span></div></div>`;
   }).join("");
   renderReviewSum();
@@ -2832,6 +3137,8 @@ function renderReviewSum(){
 }
 $("rc-servings").addEventListener("input", ()=>{ $("rc-cook").value = scanServes(); renderReviewSum(); });
 $("rc-list").addEventListener("click", e=>{
+  const sw = e.target.closest("[data-rswap]");
+  if(sw){ scan.items[+sw.dataset.rswap].name = sw.dataset.rto; renderReview(); toast("Switched", `Using ${titleize(sw.dataset.rto)} for this recipe.`, "🔁"); return; }
   const b = e.target.closest("[data-ri]");
   if(!b) return;
   const it = scan.items[+b.dataset.ri];
@@ -2894,6 +3201,8 @@ function renderVote(){
   const open = state.suggestions.filter(s=>!s.added && !(s.votes||{})[me]).length;
   const badge = $("vote-badge");
   badge.hidden = !open; badge.textContent = open;
+  /* ideas already added to the week (by anyone) no longer show */
+  if(state.suggestions.some(s=>s.added)) state.suggestions = state.suggestions.filter(s=>!s.added);
   if(!state.suggestions.length){ list.innerHTML = `<div class="list"><div class="empty">No ideas yet. Tap “Suggest a meal” to put one to the group.</div></div>`; return; }
   list.innerHTML = state.suggestions.map(s=>{
     const v = voteCounts(s), mine = (s.votes||{})[me], url = safeUrl(s.url), id = esc(s.id);
@@ -2944,10 +3253,10 @@ $("sg-list").addEventListener("click", async e=>{
       const servings = res.servings || 4;
       const b = bookSave({name: res.name || s.name, servings, url: s.url, items: items.map(it=>({key: mergeKey(it.name), name: it.name, grams: it.grams}))});
       state.recipes.push(weekFromBook(b));
-      s.added = true;
+      state.suggestions = state.suggestions.filter(x=>x.id !== s.id);      // it's on the plan now, so the idea is finished for everyone
       save(); renderAll();
       notifyGroup("Meal added to the week", `${s.name} was approved and is now on this week's plan.`);
-      toast("Added to the week", `“${s.name}” is planned, saved to the recipe book, and what you're missing is on the list.`, "✅");
+      toast("Added to the week", `“${s.name}” is on this week's plan and in the recipe book, so it's gone from Ideas. What you're missing is on the list.`, "✅");
     }catch(err){ toast("Couldn't add it", err.message, "⚠️"); add.disabled = false; add.textContent = "Add to week"; }
   }
 });

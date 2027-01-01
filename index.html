@@ -442,6 +442,7 @@ select.loc{width:auto;min-height:34px;padding:4px 30px 4px 12px;font-size:14px;f
       <select id="shop-scope" aria-label="Which weeks to shop for" style="min-height:38px"><option value="this">This week</option><option value="both">This week and next</option><option value="all">Every week I've planned</option></select></div>
     <div class="gt" style="margin-top:4px"><span id="shop-meals-title">This list is for</span></div>
     <div class="list" id="shop-meals"></div>
+    <div class="note info" id="shop-tally" style="margin-top:10px"></div>
     <details id="shop-log-wrap" style="margin:12px 4px 0"><summary class="small" style="cursor:pointer;color:var(--tint);font-weight:600" id="shop-log-sum">Recent changes</summary>
       <div class="list" id="shop-log" style="margin-top:8px"></div>
       <div class="small" style="margin-top:6px">Everything anyone in your group does to the plan, the list or the stock is recorded here, so you can see why something appeared or disappeared.</div></details>
@@ -464,6 +465,12 @@ select.loc{width:auto;min-height:34px;padding:4px 30px 4px 12px;font-size:14px;f
       <div class="gt"><span>Got — added to your stock</span></div>
       <div class="list" id="sh-got"></div>
       <div class="foot">Bought a bigger pack than you needed? Change the weight and the spare is added to your stock.</div>
+    </div>
+
+    <div id="sh-have-wrap" hidden>
+      <div class="gt"><span id="sh-have-title">Already in stock — not on the list</span></div>
+      <div class="list" id="sh-have"></div>
+      <div class="foot">These are needed by your meals but the app thinks you already have enough, so it hasn't asked you to buy them. If you don't actually have one, tap <b>I don't have this</b> and it goes on the list.</div>
     </div>
 
     <div id="sh-low-wrap" hidden>
@@ -1585,6 +1592,20 @@ function domIngredients(html){
   if(best) meta.lines = best;
   return meta;
 }
+/* "natural yoghurt and fresh coriander, to serve" is two ingredients, not one */
+function splitCombined(items){
+  const out = [];
+  for(const it of items){
+    const m = !it.skip && it.name && !DB[it.name] && !SYN[it.name] ? (/\b(with|for|in|or|leaves|stems?)\b/.test(it.name) ? null : it.name.match(/^(.{3,}?)\s+(?:and|&)\s+(.{3,})$/)) : null;
+    const a = m ? findInDB(m[1]) : null, b = m ? findInDB(m[2]) : null;
+    if(a && b && mergeKey(m[1]) !== mergeKey(m[2])){
+      const g = it.guess ? it.grams : Math.round(it.grams/2*10)/10;
+      out.push(Object.assign({}, it, {name: m[1], grams: g, guess: true}), Object.assign({}, it, {name: m[2], grams: g, guess: true}));
+    } else out.push(it);
+  }
+  return out;
+}
+
 /* ---------- method steps ---------- */
 function tidyStep(t){
   return decodeEntities(String(t||"").replace(/<[^>]+>/g," ")).replace(/\s+/g," ").replace(/^(?:step\s*)?\d+\s*[.):-]\s*/i,"").replace(/^step\s*\d+\s*/i,"").trim();
@@ -1677,6 +1698,7 @@ function textSteps(lines){
 function recipeFromPage(html){
   const r = recipeFromPageCore(html);
   if(!r.steps) r.steps = [];
+  r.items = splitCombined(r.items||[]);
   return r;
 }
 function recipeFromPageCore(html){
@@ -1779,6 +1801,16 @@ function orderPlan(s){
     rows.push({key:k, need:n, have, min, manual, auto, forMeals, low: min > 0 && have - n < min, inList, buy: (v=>v >= 10 ? Math.ceil(v - 0.05) : Math.round(v*10)/10)(Math.max(manual, auto))});
   }
   return rows.sort((a,b)=>a.key.localeCompare(b.key));
+}
+/* ingredients the meals need that your stock already covers — so they are NOT on the list to buy */
+function coveredByStock(s){
+  const need = weekNeeds(s.recipes), cup = s.cupboard||{}, out = [];
+  for(const [k,n] of Object.entries(need)){
+    if((s.bought||{})[k] || Object.prototype.hasOwnProperty.call(s.shopping||{}, k)) continue;
+    const have = (cup[k] && +cup[k].g) || 0, min = (cup[k] && +cup[k].min) || 0;
+    if(Math.max(0, n + min - have) < 1) out.push({key: k, need: n, have});
+  }
+  return out.sort((a,b)=>a.key.localeCompare(b.key));
 }
 /* cupboard items that have run out (or dropped under their keep-in-stock level) */
 function runningLow(s){
@@ -3064,6 +3096,17 @@ function renderShop(){
       <div class="grow"><b>${esc(titleize(k))}</b><span class="sub">${need > 0 ? (spare >= 0 ? `${fmtG(spare)} spare after this week's meals` : `still ${fmtG(-spare)} short`) : `${fmtG(have)} in the ${placeName(placeFor(state, k))}`}</span></div>
       <div class="qty"><input type="number" min="0" step="any" inputmode="decimal" value="${g}" data-gotqty="${esc(k)}" aria-label="Grams bought of ${esc(k)}"><span>g</span></div></div>`;
   }).join("");
+  /* everything the meals need, accounted for: to get + got + already in stock */
+  const have = coveredByStock(shopView());
+  const needKeys = Object.keys(weekNeeds(shopView().recipes));
+  const gotNeeded = got.filter(k=>needKeys.includes(k)).length, toGetNeeded = rows.filter(r=>r.need > 0).length;
+  $("shop-tally").hidden = !needKeys.length;
+  $("shop-tally").textContent = `These meals use ${needKeys.length} different ingredient${needKeys.length===1?"":"s"}: ${toGetNeeded} to get, ${gotNeeded} got, ${have.length} already in stock.` +
+    (rows.length - toGetNeeded > 0 ? ` Plus ${rows.length - toGetNeeded} extra${rows.length - toGetNeeded === 1 ? "" : "s"} on the list.` : "");
+  $("sh-have-wrap").hidden = !have.length;
+  $("sh-have-title").textContent = `Already in stock — not on the list (${have.length})`;
+  $("sh-have").innerHTML = have.map(x=>`<div class="li"><div class="grow"><b>${esc(titleize(x.key))}</b><span class="sub">Meals need ${fmtG(x.need)} · you have ${fmtG(x.have)} in the ${placeName(placeFor(state, x.key))}</span></div>
+      <button class="btn sm gray" data-nothave="${esc(x.key)}">I don't have this</button></div>`).join("");
   const low = runningLow(shopView());
   $("sh-low-wrap").hidden = !low.length;
   $("sh-low").innerHTML = low.map(x=>`<div class="li"><div class="grow"><b>${esc(titleize(x.key))}</b><span class="sub">Used up${x.buys > 1 ? ` · bought ${x.buys} times` : ""}</span></div>
@@ -3149,6 +3192,13 @@ $("pane-list").addEventListener("click", e=>{
     logAct(row && row.auto >= 1 ? `took ${titleize(k)} off the list (marked as already in stock)` : `removed ${titleize(k)} from the list`);
     if(row && row.auto >= 1){ cupAdd(state, k, row.auto); setTimeout(()=>offerUndo("Marked as already in stock", `${titleize(k)}: ${fmtG(row.auto)} added to your ${placeName(placeFor(state, k))} so it isn't asked for again.`, "🗄️"), 0); }
     else setTimeout(()=>offerUndo("Removed from the list", titleize(k), "🗑️"), 0);
+  }
+  else if((b = t("[data-nothave]"))){
+    const k = b.dataset.nothave;
+    markUndo();
+    if(state.cupboard[k]) state.cupboard[k].g = 0;
+    logAct(`said there's no ${titleize(k)} in stock, so it's back on the list`);
+    setTimeout(()=>offerUndo("Back on the list", `${titleize(k)} — stock set to zero.`, "🛒"), 0);
   }
   else if((b = t("[data-lowadd]"))){ const k = b.dataset.lowadd; state.shopping[k] = (state.cupboard[k] && +state.cupboard[k].pack) || 0; }
   else if((b = t("[data-lowdel]"))){ markUndo(); delete state.cupboard[b.dataset.lowdel]; setTimeout(()=>offerUndo("Forgotten", titleize(b.dataset.lowdel) + " won't be suggested again.", "🗑️"), 0); }

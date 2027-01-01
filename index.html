@@ -516,6 +516,16 @@ select.loc{width:auto;min-height:34px;padding:4px 30px 4px 12px;font-size:14px;f
     <div class="small" id="sync-status" style="margin-top:10px"></div>
   </div>
 
+  <div id="push-wrap" hidden>
+    <div class="gt">Notifications</div>
+    <div class="card stack">
+      <div class="small">Get a notification on this device when someone in your group suggests a recipe or adds a meal to the week. It's sent by a small script in your private GitHub repo, so no other app is needed.</div>
+      <button class="btn" id="push-enable" type="button">Turn on notifications on this device</button>
+      <div class="row" id="push-on" hidden><button class="btn gray grow" id="push-test" type="button">Send a test</button><button class="btn danger grow" id="push-off" type="button">Turn off here</button></div>
+      <div class="small" id="push-note"></div>
+    </div>
+  </div>
+
   <div class="gt">Weight plan</div>
   <div class="card stack" id="sec-weight">
     <div class="seg" id="wl-person" hidden></div>
@@ -1741,6 +1751,7 @@ function mergeState(base, local, remote){
   out.foods = merge3Map(base.foods, local.foods, remote.foods);
   out.codes = merge3Map(base.codes, local.codes, remote.codes);
   out.book = merge3List(base.book, local.book, remote.book);
+  out.push = merge3Map(base.push, local.push, remote.push);
   out.recipes = merge3List(base.recipes, local.recipes, remote.recipes);
   /* suggestions: merge the card and the votes separately so two people voting at once both count */
   const strip = arr => (arr||[]).map(s=>Object.assign({}, s, {votes:undefined}));
@@ -1800,6 +1811,7 @@ function migrateData(s, me){
   out.foods = Object.assign({}, obj(s.foods));
   out.codes = Object.assign({}, obj(s.codes));
   out.book = (Array.isArray(s.book) ? s.book : []).filter(r=>r && r.id && r.name);
+  out.push = Object.assign({}, obj(s.push));
   out.recipes = (Array.isArray(s.recipes) ? s.recipes : []).filter(r=>r && typeof r === "object").map(r=>{
     const o = Object.assign({}, r);
     if(o.portion == null) o.portion = Math.max(0.25, +o.batches||1);
@@ -2097,6 +2109,12 @@ function targetFor(pid){
   if(p) return {kcal: planCalc(p).target, src: "plan"};
   return {kcal: 0, src: ""};
 }
+/* what one portion means for the person using this device: share of their own daily target */
+function myImpact(kcal){
+  const t = targetFor(myId()).kcal;
+  if(!t || !(kcal > 0)) return "";
+  return `${Math.round(100*kcal/t)}% of your ${fmt(t)} kcal day`;
+}
 const RING_C = 2*Math.PI*52;
 function renderToday(){
   const pid = curPerson(), day = curDay(), today = dayKey();
@@ -2136,7 +2154,9 @@ function renderToday(){
   $("plan-today-wrap").hidden = !planned.length;
   $("plan-today").innerHTML = planned.map(r=>{
     const k = Math.round(recipePersonKcal(r)), done = log.some(x=>x.rid === r.id);
-    return `<div class="li"><div class="grow"><b>${esc(r.name)}</b><span class="sub">${fmt(k)} kcal a portion</span></div>
+    let eff = "";
+    if(t.kcal && !done){ const after = t.kcal - net - k; eff = after >= 0 ? ` · would leave ${fmt(after)} kcal` : ` · would put ${pid === myId() ? "you" : "them"} ${fmt(-after)} kcal over`; }
+    return `<div class="li"><div class="grow"><b>${esc(r.name)}</b><span class="sub">${fmt(k)} kcal a portion${esc(eff)}</span></div>
       ${done ? `<span class="pill ok">Logged</span>` : `<button class="btn sm" data-logmeal="${esc(r.id)}">Log it</button>`}</div>`;
   }).join("");
   const list = $("kcal-list");
@@ -2218,7 +2238,7 @@ $("kcal-set-target").onclick = ()=>{
   else if(v < 800 || v > 6000){ toast("That doesn't look right", "Enter a daily target between 800 and 6,000 kcal.", "⚠️"); return; }
   else { state.kcalTargets[pid] = v; toast("Target set", `${fmt(v)} kcal a day`); }
   $("kcal-target-input").value = "";
-  save(); renderToday();
+  save(); renderToday(); renderWeek();
 };
 
 /* =====================================================================
@@ -2302,7 +2322,8 @@ function renderWeek(){
       return `<div class="card" data-id="${id}" style="margin-bottom:12px"><div class="meal">${donutHTML("sm", "KCAL")}
         <div class="info"><h4>${esc(r.name)}</h4>${pills ? `<div style="margin-bottom:4px">${pills}</div>` : ""}
         ${r.manual ? "" : `<div class="macros"><span><i style="background:var(--p)"></i><b>${m.p.toFixed(0)} g</b> protein</span><span><i style="background:var(--c)"></i><b>${m.c.toFixed(0)} g</b> carbs</span><span><i style="background:var(--f)"></i><b>${m.f.toFixed(0)} g</b> fat</span></div>`}
-        <div class="small">${esc(sub)}</div></div></div>
+        <div class="small">${esc(sub)}</div>
+        ${myImpact(recipePersonKcal(r)) ? `<div class="small" style="color:var(--tint);font-weight:600;margin-top:3px">For you: ${esc(myImpact(recipePersonKcal(r)))}</div>` : ""}</div></div>
         <div class="row" style="margin-top:12px;flex-wrap:nowrap">
           <select data-day="${id}" aria-label="Day for ${esc(r.name)}">${dayOpts(typeof r.day === "number" ? r.day : null)}</select>
           ${r.manual ? "" : `<div class="stepper"><button type="button" data-adj="-1" data-rid="${id}" aria-label="One portion fewer">−</button><span>${Math.round(recipePortions(r)*10)/10} portion${Math.abs(recipePortions(r)-1) < 0.01 ? "" : "s"}</span><button type="button" data-adj="1" data-rid="${id}" aria-label="One portion more">+</button></div>`}
@@ -2359,6 +2380,7 @@ function renderBook(){
       `${fmt(bookKcal(b))} kcal a portion · makes ${b.servings} · ${(b.items||[]).length} ingredients` + (miss ? ` · ${miss} to buy` : " · you have it all");
     return `<div class="card" style="margin-bottom:12px"><div class="row" style="flex-wrap:nowrap;align-items:flex-start">
         <div class="grow"><b style="font-size:17px;overflow-wrap:anywhere">${esc(b.name)}</b><div class="small" style="margin-top:2px">${esc(sub)}</div>
+          ${myImpact(b.manual && b.shared ? bookKcal(b)/Math.max(1,b.people||1) : bookKcal(b)) ? `<div class="small" style="color:var(--tint);font-weight:600">For you: ${esc(myImpact(b.manual && b.shared ? bookKcal(b)/Math.max(1,b.people||1) : bookKcal(b)))}</div>` : ""}
           <div class="small">${b.uses ? `Cooked ${b.uses}×` : "Not cooked yet"}${url ? ` · <a href="${esc(url)}" target="_blank" rel="noopener">Open recipe</a>` : ""}</div></div>
         <button class="ic" data-bdel="${id}" aria-label="Delete ${esc(b.name)}">${ICON.x}</button></div>
       <div class="row" style="margin-top:10px"><button class="btn sm${inWeek.has(b.id) ? " gray" : ""}" data-badd="${id}">${inWeek.has(b.id) ? "Add again" : "Add to this week"}</button>
@@ -2805,6 +2827,8 @@ function renderReviewSum(){
   $("rc-sum").textContent = items.length
     ? `About ${fmt(kcal/servings)} kcal per portion (${fmt(kcal)} for the whole recipe), from ${known} of ${items.length} ingredients with calorie data. Cooking ${scanCook()} portion${scanCook()===1?"":"s"}${scanCook() !== servings ? ` — ingredients ×${(Math.round(scanPortion*100)/100)}` : ""}.`
     : "No ingredients selected.";
+  const imp = items.length ? myImpact(kcal/servings) : "";
+  if(imp) $("rc-sum").textContent += ` For you, a portion is ${imp}.`;
 }
 $("rc-servings").addEventListener("input", ()=>{ $("rc-cook").value = scanServes(); renderReviewSum(); });
 $("rc-list").addEventListener("click", e=>{
@@ -2855,6 +2879,7 @@ $("rc-send-review").onclick = ()=>{
   state.suggestions.push({id: uid("s"), name, url: scan.url, by: myId(), added:false, votes:{}});
   save(); renderVote();
   closeSheet("scan-sheet");
+  notifyGroup(`${session.account ? session.account.name : "Someone"} suggested a recipe`, `${name} — open Meal Prep Helper to vote.`);
   toast("Sent to the group", `“${name}” is in Ideas for everyone to vote on.`, "💡");
   switchTab("vote"); recMode("ideas");
 };
@@ -2893,6 +2918,7 @@ $("sg-add").onclick = ()=>{
   $("sg-name").value = ""; $("sg-url").value = "";
   save(); renderVote();
   closeSheet("scan-sheet"); switchTab("vote"); recMode("ideas");
+  notifyGroup(`${session.account ? session.account.name : "Someone"} suggested a meal`, `${name} — open Meal Prep Helper to vote.`);
   toast("Suggested", "Your own yes vote is already counted.", "💡");
 };
 $("sg-list").addEventListener("click", async e=>{
@@ -2920,6 +2946,7 @@ $("sg-list").addEventListener("click", async e=>{
       state.recipes.push(weekFromBook(b));
       s.added = true;
       save(); renderAll();
+      notifyGroup("Meal added to the week", `${s.name} was approved and is now on this week's plan.`);
       toast("Added to the week", `“${s.name}” is planned, saved to the recipe book, and what you're missing is on the list.`, "✅");
     }catch(err){ toast("Couldn't add it", err.message, "⚠️"); add.disabled = false; add.textContent = "Add to week"; }
   }
@@ -2929,7 +2956,7 @@ $("sg-list").addEventListener("click", async e=>{
    ME — weight plan
    ===================================================================== */
 let wlPerson = null, wlSex = "m";
-function wlPid(){ if(!peopleList().some(p=>p.id === wlPerson)) wlPerson = myId(); return wlPerson; }
+function wlPid(){ return myId(); }     /* the weight plan is personal: only ever your own */
 function paintSlider(el){ el.style.setProperty("--pct", ((el.value - el.min)/(el.max - el.min)*100) + "%"); }
 function refreshSliders(){
   const i = Math.min(4, Math.max(0, parseInt($("wl-act").value, 10) || 0));
@@ -2960,7 +2987,7 @@ function planFit(target){
 }
 function renderPlan(refill){
   const pid = wlPid();
-  personSeg("wl-person", pid, id=>{ wlPerson = id; renderPlan(true); });
+  $("wl-person").hidden = true;
   const p = state.profiles[pid];
   if(refill) fillPlanForm(p || PLAN_DEFAULT);
   $("wl-results").hidden = !p;
@@ -3009,7 +3036,7 @@ $("wl-calc").onclick = ()=>{
   if(goal >= now) return bad("The target needs to be lower than your current weight.");
   const pid = wlPid(), old = state.profiles[pid];
   state.profiles[pid] = {sex: wlSex, age, height, now, goal, act, pace, start: old ? Math.max(old.start || old.now, now) : now};
-  save(); renderPlan(); renderToday();
+  save(); renderPlan(); renderToday(); renderWeek();
   toast("Plan saved", `Daily target ${fmt(planCalc(state.profiles[pid]).target)} kcal`, "🎯");
 };
 $("wl-reset").onclick = async ()=>{
@@ -3354,6 +3381,119 @@ $("acct-copy").onclick = ()=>{
 };
 $("sync-now").onclick = ()=>busy($("sync-now"), "Syncing…", async ()=>{ await syncNow(true); });
 
+/* ---------- notifications: real push, sent by a GitHub Actions script in the private data repo ---------- */
+const PUSH_YML_PATH = ".github/workflows/notify.yml", PUSH_JS_PATH = ".github/notify.js", PUSH_KEY_PATH = "push/vapid.json";
+const PUSH_YML = `name: Meal Prep notifications
+on:
+  repository_dispatch:
+    types: [notify]
+permissions:
+  contents: read
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install --no-save --silent web-push@3
+      - name: Send notifications
+        env:
+          PAYLOAD: \${{ toJson(github.event.client_payload) }}
+        run: node .github/notify.js
+`;
+const PUSH_JS = `// Sends a notification to every device in a Meal Prep Helper group (except the sender's).
+const fs = require("fs"), webpush = require("web-push");
+const p = JSON.parse(process.env.PAYLOAD || "{}");
+if (!/^[a-z0-9]{4,20}$/.test(p.group || "")) { console.log("no valid group in the request"); process.exit(0); }
+const vapid = JSON.parse(fs.readFileSync("push/vapid.json", "utf8"));
+const st = JSON.parse(fs.readFileSync("groups/" + p.group + ".json", "utf8"));
+webpush.setVapidDetails(vapid.subject, vapid.publicKey, vapid.privateKey);
+const subs = Object.entries(st.push || {}).filter(([id, s]) => s && s.sub && s.sub.endpoint && (p.only ? id === p.only : s.pid !== p.from));
+const msg = JSON.stringify({ title: String(p.title || "Meal Prep Helper").slice(0, 120), body: String(p.body || "").slice(0, 300), url: String(p.url || "") });
+(async () => {
+  let ok = 0, bad = 0;
+  for (const [id, s] of subs) {
+    try { await webpush.sendNotification(s.sub, msg, { TTL: 86400 }); ok++; }
+    catch (e) { bad++; console.log("failed for", id, e.statusCode || "", String(e.body || e.message || "").slice(0, 120)); }
+  }
+  console.log("sent", ok, "failed", bad);
+})();
+`;
+function bytesToB64u(buf){ let s = ""; new Uint8Array(buf).forEach(b=>{ s += String.fromCharCode(b); }); return btoa(s).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,""); }
+function b64uToBytes(s){ const bin = atob(String(s).replace(/-/g,"+").replace(/_/g,"/")); const a = new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) a[i] = bin.charCodeAt(i); return a; }
+function isIOS(){ return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1); }
+function pushSupported(){ return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window && window.isSecureContext && /^https?:$/.test(location.protocol); }
+/* make sure the repo has a signing key and the sender script; returns the public key */
+async function pushSetup(){
+  let vapid;
+  const kf = await ghGetFile(PUSH_KEY_PATH);
+  if(kf){ try{ vapid = JSON.parse(kf.text); }catch(e){} }
+  if(!vapid || !vapid.publicKey || !vapid.privateKey){
+    const kp = await crypto.subtle.generateKey({name:"ECDSA", namedCurve:"P-256"}, true, ["sign","verify"]);
+    const pub = await crypto.subtle.exportKey("raw", kp.publicKey);
+    const jwk = await crypto.subtle.exportKey("jwk", kp.privateKey);
+    vapid = {publicKey: bytesToB64u(pub), privateKey: jwk.d, subject: "https://github.com/" + gh.owner};
+    await ghPutFile(PUSH_KEY_PATH, JSON.stringify(vapid), kf ? kf.sha : null);
+  }
+  const js = await ghGetFile(PUSH_JS_PATH);
+  if(!js || js.text !== PUSH_JS) await ghPutFile(PUSH_JS_PATH, PUSH_JS, js ? js.sha : null);
+  const wf = await ghGetFile(PUSH_YML_PATH);
+  if(!wf || wf.text !== PUSH_YML){
+    try{ await ghPutFile(PUSH_YML_PATH, PUSH_YML, wf ? wf.sha : null); }
+    catch(e){ throw new Error("GitHub wouldn't let the app install the notification script. The token needs the “workflow” box ticked as well as “repo”: make a new token with both, paste it in Me on this device, then try again."); }
+  }
+  return vapid.publicKey;
+}
+function pushMine(){ return (state.push||{})[deviceId] || null; }
+function renderPush(){
+  $("push-wrap").hidden = !canSync();
+  if(!canSync()) return;
+  const mine = pushMine();
+  if(mine && mine.pid !== myId()){ mine.pid = myId(); }
+  $("push-enable").hidden = !!mine;
+  $("push-on").hidden = !mine;
+  const n = Object.keys(state.push||{}).length;
+  $("push-note").textContent = mine ? `On for this device (${n} device${n===1?"":"s"} in your group ${n===1?"has":"have"} notifications on). They take about half a minute to arrive.`
+    : !pushSupported() ? (isIOS() ? "On an iPhone this only works from the Home Screen app: in Safari tap Share → Add to Home Screen, open the app from its icon, then turn this on." : "This browser can't show notifications — try Chrome, Edge or Safari, opened from the https address.")
+    : "Turn it on separately on each phone or computer that should get them.";
+}
+$("push-enable").onclick = ()=>busy($("push-enable"), "Turning on…", async ()=>{
+  if(!pushSupported()) throw new Error(isIOS() ? "On an iPhone, open the app from its Home Screen icon first (Safari → Share → Add to Home Screen)." : "This browser can't show notifications.");
+  const perm = await Notification.requestPermission();
+  if(perm !== "granted") throw new Error("Notifications are blocked for this app. Allow them in your device's notification settings, then try again.");
+  const pub = await pushSetup();
+  const reg = await Promise.race([navigator.serviceWorker.ready, new Promise((_, rej)=>setTimeout(()=>rej(new Error("The app's background helper (sw.js) isn't installed — upload every file from the zip to your site, reload, and try again.")), 8000))]);
+  let sub = await reg.pushManager.getSubscription();
+  if(sub && sub.options && sub.options.applicationServerKey && bytesToB64u(sub.options.applicationServerKey) !== pub){ await sub.unsubscribe(); sub = null; }
+  if(!sub) sub = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: b64uToBytes(pub)});
+  state.push[deviceId] = {pid: myId(), sub: sub.toJSON(), at: Date.now()};
+  save(); await syncNow(); renderPush();
+  toast("Notifications on", "Tap “Send a test” to check one arrives.", "🔔");
+});
+$("push-off").onclick = ()=>busy($("push-off"), "Turning off…", async ()=>{
+  try{ const reg = await navigator.serviceWorker.getRegistration(); const sub = reg && await reg.pushManager.getSubscription(); if(sub) await sub.unsubscribe(); }catch(e){}
+  delete state.push[deviceId];
+  save(); renderPush();
+});
+async function pushDispatch(payload){
+  const r = await ghApi("POST", repoPath() + "/dispatches", {event_type: "notify", client_payload: Object.assign({group: session.sync, from: myId(), url: location.href.split(/[?#]/)[0]}, payload)});
+  if(!r.ok) throw new Error("GitHub said " + r.status + " when asked to send the notification.");
+}
+$("push-test").onclick = ()=>busy($("push-test"), "Sending…", async ()=>{
+  await syncNow();
+  await pushDispatch({title: "Meal Prep Helper", body: "Test notification — it works.", only: deviceId});
+  toast("Test requested", "GitHub is sending it now. It should arrive in about half a minute.", "🔔");
+});
+/* tell everyone else's devices; the sender never notifies themselves */
+function notifyGroup(title, body){
+  if(!canSync()) return;
+  if(!Object.values(state.push||{}).some(s=>s && s.pid !== myId())) return;
+  pushDispatch({title, body}).catch(()=>{});
+}
+
 /* ---------- setup codes: connect another device without typing the token ---------- */
 function b64u(s){ return btoa(unescape(encodeURIComponent(s))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,""); }
 function unb64u(s){ return decodeURIComponent(escape(atob(String(s).replace(/-/g,"+").replace(/_/g,"/")))); }
@@ -3626,7 +3766,7 @@ function refreshFoods(){
   setCustomFoods(state.foods);
   $("db-list").innerHTML = DB_KEYS.concat(Object.keys(CUSTOM)).map(k=>`<option value="${esc(k)}">`).join("");
 }
-function renderAll(){ refreshFoods(); renderToday(); renderWeek(); renderShop(); renderVote(); renderAccount(); renderPlan(true); renderHistory(); }
+function renderAll(){ refreshFoods(); renderPush(); renderToday(); renderWeek(); renderShop(); renderVote(); renderAccount(); renderPlan(true); renderHistory(); }
 saveLocal(); saveSession();
 renderAll();
 try{ switchTab(sessionStorage.getItem("mealprep-tab") || "today"); }catch(e){ switchTab("today"); }
@@ -3642,7 +3782,7 @@ document.addEventListener("visibilitychange", ()=>{
 });
 window.addEventListener("online", ()=>syncNow());
 /* when hosted (e.g. GitHub Pages) a small service worker keeps the app opening offline */
-try{ if("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(()=>{}); }catch(e){}
+try{ if("serviceWorker" in navigator && window.isSecureContext && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register("sw.js").catch(()=>{}); }catch(e){}
 /* ask the browser not to clear this app's storage when the phone runs low on space */
 try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persist(); }catch(e){}
 </script>

@@ -18,5 +18,11 @@ Upload a new `index.html` over the old one. Phones pick it up the next time they
 
 ## Sync
 
-In the app: **Me → Account & sync**. Paste a GitHub token (classic, with the `repo` box ticked) once on each phone,
-then sign up on the first phone and log in (or sign up with the group code) on the second.
+In the app: **Me → Account & sync**. On the first device paste a GitHub token once (classic, with the `repo` and `workflow`
+boxes ticked) and create your account. On every other device use **Scan a setup code** instead — no token to type.
+
+## Notifications
+
+**Me → Notifications → Turn on notifications on this device**, on each phone or computer that should get them.
+On an iPhone the app must be opened from its Home Screen icon (Safari → Share → Add to Home Screen), on iOS 16.4 or later.
+The app installs a small script in your private `mealprep-helper-data` repo; GitHub runs it to send each notification.

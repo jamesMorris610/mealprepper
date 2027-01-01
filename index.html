@@ -462,8 +462,10 @@ select.loc{width:auto;min-height:34px;padding:4px 30px 4px 12px;font-size:14px;f
     <button class="btn block" id="sh-sains" type="button" style="margin-top:12px" hidden>Shop this list at Sainsbury's</button>
 
     <div id="sh-got-wrap" hidden>
-      <div class="gt"><span>Got — added to your stock</span></div>
+      <div class="gt"><span id="sh-got-title">In basket</span></div>
       <div class="list" id="sh-got"></div>
+      <button class="btn block" id="sh-boughtall" type="button" style="margin-top:10px">Bought all — empty the basket</button>
+      <div class="foot">Ticked items stay in this week's basket until you press this. They already count as in your stock, and stay there.</div>
       <div class="foot">Bought a bigger pack than you needed? Change the weight and the spare is added to your stock.</div>
     </div>
 
@@ -2153,6 +2155,7 @@ function migrateData(s, me){
   out.bought = {};
   for(const [k,v] of Object.entries(s.bought||{})){
     if(!v) continue;
+    if(k.includes("|")){ if(typeof v === "object") out.bought[k] = {g: Math.max(0, +v.g||0)}; continue; }   // already per week
     const key = mergeKey(k);
     if(v === true){ if(key in out.shopping){ out.bought[key] = {g: out.shopping[key]}; delete out.shopping[key]; } }
     else if(typeof v === "object") out.bought[key] = {g: Math.max(0, +v.g||0)};
@@ -2334,7 +2337,7 @@ if(!session){
   }
 }
 function myId(){ return session.account ? "u:" + session.account.username : deviceId; }
-let state = migrateData(rawSaved, deviceId);
+let state = weekBasket(migrateData(rawSaved, deviceId));
 if(session.account){ adoptPerson(state, deviceId, myId()); state.memberNames[myId()] = session.account.name; }
 function saveSession(){ LS.set("mealprep-session", session); }
 function saveGh(){ LS.set("mealprep-gh", gh); }
@@ -2468,16 +2471,43 @@ function weekName(key){
   return "the week of " + keyDate(key).toLocaleDateString(LOC, {day:"numeric", month:"short"});
 }
 /* the app's data, but with only the meals of the given weeks — so shopping and stock maths can be scoped */
-function scoped(keys){ const set = new Set(keys); const v = Object.create(state); v.recipes = state.recipes.filter(r=>set.has(weekOf(r))); return v; }
+function scoped(keys){ const set = new Set(keys); const v = Object.create(state); v.recipes = state.recipes.filter(r=>set.has(weekOf(r))); v.bought = basketOf(keys.length === 1 ? keys[0] : curWeekKey()); return v; }
+/* the basket is kept per week: state.bought["<week>|<food>"] = {g} */
+function bk(key, wk){ return (wk || basketWeek()) + "|" + key; }
+function basketOf(wk){ const out = {}, pre = wk + "|"; for(const [k,v] of Object.entries(state.bought||{})) if(k.startsWith(pre)) out[k.slice(pre.length)] = v; return out; }
+function basketWeek(){ return (typeof shopSingle === "function" && shopSingle()) || curWeekKey(); }
+/* older data kept one basket for everything: file it under the current week */
+function weekBasket(s){
+  if(!s || !s.bought) return s;
+  const w = curWeekKey(), out = {};
+  for(const [k,v] of Object.entries(s.bought)) out[k.includes("|") ? k : w + "|" + k] = v;
+  s.bought = out; return s;
+}
+function bkName(k){ return k.slice(k.indexOf("|") + 1); }
 function weekState(){ return scoped([viewKey()]); }
 let shopScope = LS.get("mealprep-shop-scope", "this");
 function shopKeys(){
   const c = curWeekKey();
   if(shopScope === "both") return [c, weekShift(c, 1)];
   if(shopScope === "all") return [...new Set(state.recipes.map(weekOf).filter(k=>k >= c).concat([c]))];
+  if(shopScope.startsWith("w:") && shopScope.slice(2) > c) return [shopScope.slice(2)];
   return [c];
 }
-function shopView(){ return scoped(shopKeys()); }
+/* one later week on its own: what's still needed once the weeks before it have had their share of the stock */
+function shopSingle(){ const c = curWeekKey(); return shopScope.startsWith("w:") && shopScope.slice(2) > c ? shopScope.slice(2) : null; }
+function shopView(){
+  const one = shopSingle(), v = scoped(shopKeys());
+  if(!one) return v;
+  const c = curWeekKey(), before = weekNeeds(state.recipes.filter(r=>weekOf(r) >= c && weekOf(r) < one));
+  v.cupboard = {};
+  for(const [k,x] of Object.entries(state.cupboard)) v.cupboard[k] = Object.assign({}, x, {g: Math.max((+x.g||0) - (before[k]||0), before[k] ? (+x.min||0) : 0)});
+  v.shopping = {};                       // hand-added extras belong to this week's shop
+  return v;
+}
+function shopScopeName(){
+  const one = shopSingle();
+  return one ? weekName(one) : shopScope === "both" ? "this week and next" : shopScope === "all" ? "every planned week" : "this week";
+}
 /* adding a meal to a week the shopping list doesn't cover yet widens the list to include it */
 function coverWeek(key){
   const c = curWeekKey();
@@ -2985,7 +3015,8 @@ $("wk-close").onclick = async ()=>{
   logAct(`closed ${weekName(vk)} (${t.plans} meal${t.plans>1?"s":""})`);
   const gone = new Set(recs.map(r=>r.id));
   state.recipes = state.recipes.filter(r=>!gone.has(r.id));
-  if(vk === curWeekKey()){ state.shopping = {}; state.bought = {}; }
+  for(const k of Object.keys(state.bought)) if(k.startsWith(vk + "|")) delete state.bought[k];
+  if(vk === curWeekKey()) state.shopping = {};
   if(vk !== curWeekKey()) weekView = null;
   state.suggestions = state.suggestions.filter(s=>!s.added);
   save(); renderAll();
@@ -3029,7 +3060,7 @@ $("pl-add").onclick = ()=>{
 function addItem(name, grams){
   const key = mergeKey(name);
   if(!key) return null;
-  if(state.bought[key]){ cupAdd(state, key, -state.bought[key].g); delete state.bought[key]; }
+  if(state.bought[bk(key)]){ cupAdd(state, key, -state.bought[bk(key)].g); delete state.bought[bk(key)]; }
   state.shopping[key] = Math.round(((state.shopping[key]||0) + Math.max(0, grams||0))*10)/10;
   return key;
 }
@@ -3042,16 +3073,27 @@ let shopMode = "list";
 segInit("shop-mode", v=>{ shopMode = v; $("pane-list").hidden = v !== "list"; $("pane-cup").hidden = v !== "cup"; });
 $("shop-scope").addEventListener("change", ()=>{ shopScope = $("shop-scope").value; LS.set("mealprep-shop-scope", shopScope); renderShop(); });
 function renderShop(){
+  /* week chooser: always there, so you can look at any week ahead on its own */
+  const cw = curWeekKey();
+  if(shopScope.startsWith("w:") && shopScope.slice(2) <= cw) shopScope = "this";
+  const weeks = [...new Set([weekShift(cw,1), weekShift(cw,2), weekShift(cw,3)].concat(state.recipes.map(weekOf).filter(k=>k > cw), shopSingle() ? [shopSingle()] : []))].sort();
+  const cnt = k => state.recipes.filter(r=>weekOf(r) === k).length;
+  const lab = k => { const n = weekName(k); return n.charAt(0).toUpperCase() + n.slice(1) + ` (${cnt(k)} meal${cnt(k)===1?"":"s"})`; };
+  $("shop-scope").innerHTML = `<option value="this">${lab(cw)}</option>` + weeks.map(k=>`<option value="w:${k}">${lab(k)} only</option>`).join("") +
+    `<option value="both">This week and next together</option><option value="all">Every week I've planned, together</option>`;
   $("shop-scope").value = shopScope;
-  const ahead = state.recipes.some(r=>weekOf(r) > curWeekKey());
-  $("shop-scope-wrap").hidden = !ahead && shopScope === "this";
+  $("shop-scope-wrap").hidden = false;
+  const one = shopSingle();
+  $("sh-auto-note").textContent = one
+    ? `This is ${weekName(one)} on its own: what those meals need, minus what will be left in your fridge, freezer and cupboard after the weeks before it.`
+    : "The list builds itself: what the meals need, minus what's in your fridge, freezer and cupboard, plus anything you keep in stock that's run low.";
   /* which meals this list is built from */
-  const sv = shopView(), scopeName = shopScope === "both" ? "this week and next" : shopScope === "all" ? "every planned week" : "this week";
+  const sv = shopView(), scopeName = shopScopeName();
   $("shop-meals-title").textContent = `This list is for ${sv.recipes.length} meal${sv.recipes.length===1?"":"s"} — ${scopeName}`;
   $("shop-meals").innerHTML = sv.recipes.length ? sv.recipes.map(r=>{
     const n = Math.round(recipePortions(r)*10)/10, nIng = (r.items||[]).length;
     return `<div class="li" style="min-height:44px;padding-top:8px;padding-bottom:8px"><div class="grow"><b style="font-weight:600">${esc(r.name)}</b><span class="sub">${r.manual ? "your own meal — nothing to buy" : `${n} portion${n===1?"":"s"} · ${nIng} ingredient${nIng===1?"":"s"}`}${shopKeys().length > 1 ? " · " + esc(weekName(weekOf(r))) : ""}${r.by && r.by !== myId() ? " · added by " + esc(nameOf(r.by)) : ""}</span></div></div>`;
-  }).join("") : `<div class="empty">No meals are planned for ${scopeName}, so the list only holds things you added yourself.</div>`;
+  }).join("") : `<div class="empty">No meals are planned for ${scopeName} yet${one ? ". Add some on the Week tab and they'll show here." : ", so the list only holds things you added yourself."}</div>`;
   const log = (state.log||[]).slice(-12).reverse();
   $("shop-log-wrap").hidden = !log.length;
   $("shop-log-sum").textContent = log.length ? `Recent changes — last: ${nameOf(log[0].by)} ${log[0].text}` : "Recent changes";
@@ -3068,11 +3110,12 @@ function renderShop(){
   }
   const badge = $("shop-badge");
   badge.hidden = !rows.length; badge.textContent = rows.length;
-  const got = Object.keys(state.bought).sort();
-  $("sh-count").textContent = rows.length ? `${rows.length} to get` : "To get";
+  const basket = basketOf(basketWeek()), got = Object.keys(basket).sort();
+  $("sh-count").textContent = `Shopping list — ${shopScopeName()}` + (rows.length ? ` (${rows.length})` : "");
+  $("sh-got-title").textContent = `In basket — ${weekName(basketWeek())} (${got.length})`;
   $("sh-sains").hidden = !rows.length;
   const list = $("sh-items");
-  if(!rows.length) list.innerHTML = `<div class="empty">${got.length ? "All done — everything's ticked off." : "Nothing to buy. Add a meal to the week and what you need appears here."}</div>`;
+  if(!rows.length) list.innerHTML = `<div class="empty">${got.length ? "All done — everything's in the basket." : "Nothing to buy. Add a meal to the week and what you need appears here."}</div>`;
   else list.innerHTML = rows.map(r=>{
     const k = r.key, why = [];
     if(r.need > 0){
@@ -3090,10 +3133,10 @@ function renderShop(){
   }).join("");
   $("sh-got-wrap").hidden = !got.length;
   $("sh-got").innerHTML = got.map(k=>{
-    const g = state.bought[k].g, need = weekNeeds(shopView().recipes)[k] || 0, have = (state.cupboard[k]||{}).g || 0;
+    const g = basket[k].g, need = weekNeeds(shopView().recipes)[k] || 0, have = (shopView().cupboard[k]||{}).g || 0;
     const spare = Math.round(have - need);
     return `<div class="li got"><button class="chk on" data-ungot="${esc(k)}" aria-label="Untick ${esc(k)}" aria-pressed="true">${ICON.check}</button>
-      <div class="grow"><b>${esc(titleize(k))}</b><span class="sub">${need > 0 ? (spare >= 0 ? `${fmtG(spare)} spare after this week's meals` : `still ${fmtG(-spare)} short`) : `${fmtG(have)} in the ${placeName(placeFor(state, k))}`}</span></div>
+      <div class="grow"><b>${esc(titleize(k))}</b><span class="sub">${need > 0 ? (spare >= 0 ? `${fmtG(spare)} spare after ${shopScope === "this" ? "this week's" : "these"} meals` : `still ${fmtG(-spare)} short`) : `${fmtG(have)} in the ${placeName(placeFor(state, k))}`}</span></div>
       <div class="qty"><input type="number" min="0" step="any" inputmode="decimal" value="${g}" data-gotqty="${esc(k)}" aria-label="Grams bought of ${esc(k)}"><span>g</span></div></div>`;
   }).join("");
   /* everything the meals need, accounted for: to get + got + already in stock */
@@ -3101,11 +3144,11 @@ function renderShop(){
   const needKeys = Object.keys(weekNeeds(shopView().recipes));
   const gotNeeded = got.filter(k=>needKeys.includes(k)).length, toGetNeeded = rows.filter(r=>r.need > 0).length;
   $("shop-tally").hidden = !needKeys.length;
-  $("shop-tally").textContent = `These meals use ${needKeys.length} different ingredient${needKeys.length===1?"":"s"}: ${toGetNeeded} to get, ${gotNeeded} got, ${have.length} already in stock.` +
+  $("shop-tally").textContent = `These meals use ${needKeys.length} different ingredient${needKeys.length===1?"":"s"}: ${toGetNeeded} on the shopping list, ${gotNeeded} in the basket, ${have.length} already in stock.` +
     (rows.length - toGetNeeded > 0 ? ` Plus ${rows.length - toGetNeeded} extra${rows.length - toGetNeeded === 1 ? "" : "s"} on the list.` : "");
   $("sh-have-wrap").hidden = !have.length;
   $("sh-have-title").textContent = `Already in stock — not on the list (${have.length})`;
-  $("sh-have").innerHTML = have.map(x=>`<div class="li"><div class="grow"><b>${esc(titleize(x.key))}</b><span class="sub">Meals need ${fmtG(x.need)} · you have ${fmtG(x.have)} in the ${placeName(placeFor(state, x.key))}</span></div>
+  $("sh-have").innerHTML = have.map(x=>`<div class="li"><div class="grow"><b>${esc(titleize(x.key))}</b><span class="sub">Meals need ${fmtG(x.need)} · ${shopSingle() ? `${fmtG(x.have)} will be left in the ${placeName(placeFor(state, x.key))} after earlier weeks` : `you have ${fmtG(x.have)} in the ${placeName(placeFor(state, x.key))}`}</span></div>
       <button class="btn sm gray" data-nothave="${esc(x.key)}">I don't have this</button></div>`).join("");
   const low = runningLow(shopView());
   $("sh-low-wrap").hidden = !low.length;
@@ -3155,10 +3198,10 @@ function shGrams(name, qty, unit){
 function tick(key, grams){
   const row = orderPlan(shopView()).find(r=>r.key === key);
   const g = Math.max(0, grams != null ? grams : (row ? row.buy : (state.shopping[key]||0)));
-  state.bought[key] = {g};
+  state.bought[bk(key)] = {g};
   delete state.shopping[key];
   cupAdd(state, key, g, true);
-  logAct(`ticked off ${titleize(key)} (${fmtG(g)})`);
+  logAct(`put ${titleize(key)} (${fmtG(g)}) in the basket for ${weekName(basketWeek())}`);
 }
 $("sh-add").onclick = ()=>{
   const name = $("sh-name").value.trim();
@@ -3178,11 +3221,11 @@ $("pane-list").addEventListener("click", e=>{
   let b;
   if((b = t("[data-got]"))){ tick(b.dataset.got); }
   else if((b = t("[data-ungot]"))){
-    const k = b.dataset.ungot, g = state.bought[k].g;
+    const k = b.dataset.ungot, g = state.bought[bk(k)].g;
     cupAdd(state, k, -g);
     if(state.cupboard[k]) state.cupboard[k].buys = Math.max(0, (+state.cupboard[k].buys||1) - 1);
-    delete state.bought[k];
-    logAct(`unticked ${titleize(k)}`);
+    delete state.bought[bk(k)];
+    logAct(`took ${titleize(k)} back out of the basket`);
     if(!orderPlan(shopView()).some(r=>r.key === k)) state.shopping[k] = g;
   }
   else if((b = t("[data-sdel]"))){
@@ -3209,21 +3252,32 @@ $("pane-list").addEventListener("change", e=>{
   const q = e.target.closest("input[data-qty]"), gq = e.target.closest("input[data-gotqty]");
   if(q) state.shopping[q.dataset.qty] = Math.max(0, Math.round((parseFloat(q.value)||0)*10)/10);
   else if(gq){
-    const k = gq.dataset.gotqty, now = Math.max(0, Math.round((parseFloat(gq.value)||0)*10)/10), was = state.bought[k].g;
+    const k = gq.dataset.gotqty, now = Math.max(0, Math.round((parseFloat(gq.value)||0)*10)/10), was = state.bought[bk(k)].g;
     cupAdd(state, k, now - was);
-    state.bought[k].g = now;
+    state.bought[bk(k)].g = now;
     if(state.cupboard[k]) state.cupboard[k].pack = Math.round(now);
   } else return;
   save(); setTimeout(renderShop, 0);
 });
 $("sh-clear").onclick = async ()=>{
-  if(!Object.keys(state.shopping).length && !Object.keys(state.bought).length){ toast("Nothing to clear", "Items your meals need stay until they're ticked or the meal is removed.", "ℹ️"); return; }
-  if(!(await ask("Tidy the list?", "This removes the items you typed in yourself and empties the Got section. Anything your meals need stays on the list, and your stock isn't touched.", "Tidy up", true))) return;
+  if(!Object.keys(state.shopping).length){ toast("Nothing to tidy", "There are no hand-added items. Items your meals need stay until they're ticked or the meal is removed.", "ℹ️"); return; }
+  if(!(await ask("Tidy the list?", "This removes the items you typed in yourself. Anything your meals need stays on the list, and the basket and your stock aren't touched.", "Tidy up", true))) return;
   markUndo();
-  state.shopping = {}; state.bought = {};
-  logAct("tidied the list (cleared hand-added items and ticks)");
+  state.shopping = {};
+  logAct("tidied the list (cleared hand-added items)");
   save(); renderShop();
-  offerUndo("List tidied", "Hand-added items and ticks cleared.", "🧹");
+  offerUndo("List tidied", "Hand-added items cleared.", "🧹");
+};
+$("sh-boughtall").onclick = async ()=>{
+  const bw = basketWeek(), mine = Object.keys(state.bought).filter(k=>k.startsWith(bw + "|")), n = mine.length;
+  if(!n) return;
+  const left = shopPacks(shopView()).length;
+  if(!(await ask("Finish this shop?", `This empties the basket for ${weekName(bw)} (${n} item${n===1?"":"s"}). They stay in your stock.` + (left ? ` ${left} item${left===1?" is":"s are"} still to get and will stay on the list.` : ""), "Bought all", false))) return;
+  markUndo();
+  for(const k of mine) delete state.bought[k];
+  logAct(`finished the shop (${n} item${n===1?"":"s"} in the basket for ${weekName(bw)})`);
+  save(); renderShop();
+  offerUndo("Shop finished", `${n} item${n===1?"":"s"} out of the basket and kept in stock.`, "✅");
 };
 $("sh-paste").onclick = ()=>{ const w = $("sh-paste-wrap"); w.hidden = !w.hidden; if(!w.hidden) $("sh-paste-box").focus(); };
 $("sh-paste-add").onclick = ()=>{
@@ -3864,7 +3918,7 @@ $("data-file").onchange = async e=>{
   if(!f) return;
   try{
     const j = JSON.parse(await f.text());
-    const data = migrateData(j.state || j, myId());
+    const data = weekBasket(migrateData(j.state || j, myId()));
     if(!(await ask("Replace everything with this backup?", "Meals, shopping list, logs and plans on this device are replaced" + (canSync() ? ", and the change syncs to your group." : "."), "Replace", true))) return;
     markUndo();
     state = data;
@@ -4001,10 +4055,10 @@ function diffNotes(before, after){
   }
   const bBook = byId(before.book), aBook = byId(after.book);
   for(const id in aBook) if(!bBook[id]) notes.push({icon:"📖", text:`${aBook[id].name} was saved to the recipe book`});
-  const added = Object.keys(after.shopping).filter(k=>!(k in before.shopping) && !before.bought[k]);
+  const added = Object.keys(after.shopping).filter(k=>!(k in before.shopping) && !Object.keys(before.bought).some(b=>bkName(b) === k));
   if(added.length) notes.push({icon:"🛒", text: added.length === 1 ? `${titleize(added[0])} was added to the shopping list` : `${added.length} items were added to the shopping list`});
   const got = Object.keys(after.bought).filter(k=>!before.bought[k]);
-  if(got.length) notes.push({icon:"✅", text: got.length === 1 ? `${titleize(got[0])} was ticked off` : `${got.length} items were ticked off`});
+  if(got.length) notes.push({icon:"✅", text: got.length === 1 ? `${titleize(bkName(got[0]))} went in the basket` : `${got.length} items went in the basket`});
   return notes;
 }
 const shared = s => stable(Object.assign({}, s, {updatedAt: undefined, v: undefined}));
@@ -4029,7 +4083,7 @@ async function syncNow(loud){
       const before = clone(state);
       let remote = null, merged;
       if(file){
-        try{ remote = migrateData(JSON.parse(file.text), null); }catch(e){ remote = null; }
+        try{ remote = weekBasket(migrateData(JSON.parse(file.text), null)); }catch(e){ remote = null; }
       }
       merged = remote ? mergeState(base, before, remote) : clone(before);
       adoptPerson(merged, deviceId, myId());
@@ -4390,7 +4444,7 @@ function cupFromScan(code, res, keyText, g){
   state.codes[code] = {key, packG: g, name: res.name};
   const row = orderPlan(shopView()).find(r=>r.key === key);
   cupAdd(state, key, g, true);
-  if(row && g >= row.buy - 0.5){ state.bought[key] = {g}; delete state.shopping[key]; }
+  if(row && g >= row.buy - 0.5){ state.bought[bk(key)] = {g}; delete state.shopping[key]; }
   logAct(`scanned ${titleize(key)} (${fmtG(g)}) into stock` + (row ? " and ticked it off" : ""));
   save(); renderShop();
   bcTally++;

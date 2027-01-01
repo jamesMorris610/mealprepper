@@ -309,6 +309,11 @@ select.loc{width:auto;min-height:34px;padding:4px 30px 4px 12px;font-size:14px;f
 .photos img.ing{width:96px;height:96px;object-fit:contain;background:var(--fill);padding:6px}
 .photos figcaption{font-size:11px;color:var(--muted);text-align:center;margin-top:3px;max-width:96px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .photos .vid span{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:44px;height:44px;border-radius:50%;background:rgba(0,0,0,.6);color:#fff;display:flex;align-items:center;justify-content:center;font-size:18px;padding-left:3px}
+
+.dayrow{display:flex;align-items:center;gap:10px;margin-top:12px}
+.dayrow>span{flex:none;font-size:14px;font-weight:600;color:var(--muted)}
+.dayrow select[data-day]{flex:1;width:100%}
+.dayrow.unset select[data-day]{color:var(--tint);box-shadow:inset 0 0 0 1.5px var(--tint)}
 </style>
 </head>
 <body>
@@ -722,7 +727,7 @@ select.loc{width:auto;min-height:34px;padding:4px 30px 4px 12px;font-size:14px;f
     </div>
     <div class="seg" id="pl-who"><button type="button" data-v="individual" class="on">Just me</button><button type="button" data-v="group">Shared</button></div>
     <div class="field" id="pl-people-wrap" hidden><label class="fl" for="pl-people">Shared between how many people?</label><input type="number" id="pl-people" min="2" max="12" value="2" inputmode="numeric"></div>
-    <div class="field"><select id="pl-day" aria-label="Day"></select></div>
+    <div class="field"><label for="pl-day" class="small" style="display:block;margin-bottom:4px;font-weight:600">Eating on</label><select id="pl-day" aria-label="Day you will eat it"></select></div>
     <button class="btn" id="pl-add" type="button">Add to the plan</button>
   </div>
 </div></div>
@@ -1793,11 +1798,16 @@ function orderPlan(s){
   const need = weekNeeds(s.recipes), cup = s.cupboard||{}, rows = [];
   const keys = new Set([...Object.keys(need), ...Object.keys(s.shopping||{}), ...Object.keys(cup).filter(k=>cup[k] && cup[k].min > 0)]);
   for(const k of keys){
-    if((s.bought||{})[k]) continue;
     const have = (cup[k] && +cup[k].g) || 0, min = (cup[k] && +cup[k].min) || 0, n = need[k] || 0;
     const inList = Object.prototype.hasOwnProperty.call(s.shopping||{}, k);
     const manual = inList ? +s.shopping[k] || 0 : 0;
     const forMeals = Math.max(0, n - have);
+    const inBasket = (s.bought||{})[k] ? +(s.bought[k].g)||0 : null;
+    /* already in the basket (so already counted in stock): only ask again if the meals now need more than that */
+    if(inBasket !== null){
+      if(forMeals >= 1) rows.push({key:k, need:n, have, min, manual:0, auto:forMeals, forMeals, low:false, inList:false, inBasket, buy: forMeals >= 10 ? Math.ceil(forMeals - 0.05) : Math.round(forMeals*10)/10});
+      continue;
+    }
     const auto = Math.max(0, n + min - have);
     if(!inList && auto < 1) continue;
     rows.push({key:k, need:n, have, min, manual, auto, forMeals, low: min > 0 && have - n < min, inList, buy: (v=>v >= 10 ? Math.ceil(v - 0.05) : Math.round(v*10)/10)(Math.max(manual, auto))});
@@ -2695,6 +2705,7 @@ $("kcal-set-target").onclick = ()=>{
    WEEK — meals, macros, calendar
    ===================================================================== */
 const DAY_SHORT = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
+const DAY_LONG = ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"];
 function gotoWeek(key){ weekView = key === curWeekKey() ? null : key; renderWeek(); renderBook(); }
 $("week-prev").onclick = ()=>gotoWeek(weekShift(viewKey(), -1));
 $("week-next").onclick = ()=>gotoWeek(weekShift(viewKey(), 1));
@@ -2768,10 +2779,10 @@ function renderWeek(){
   if(!recs.length){
     grid.innerHTML = `<div class="list"><div class="empty">Nothing planned for ${esc(weekName(vk))} yet. Add a recipe or your own meal above.</div></div>`;
   } else {
-    const dayOpts = sel => `<option value="-1"${sel==null?" selected":""}>No day</option>` + DAY_SHORT.map((n,d)=>{
+    const dayOpts = sel => `<option value="-1"${sel==null?" selected":""}>Not set — pick a day</option><optgroup label="Day you'll eat it">` + DAY_LONG.map((n,d)=>{
       const dt = new Date(start); dt.setDate(dt.getDate()+d);
-      return `<option value="${d}"${sel===d?" selected":""}>${n} ${dt.getDate()} ${mfmt.format(dt)}</option>`;
-    }).join("") + `<option value="+1">→ Move to the week after</option><option value="-1w">← Move to the week before</option>`;
+      return `<option value="${d}"${sel===d?" selected":""}>${dayKey(dt) === dayKey(new Date()) ? "Today, " : ""}${n} ${dt.getDate()} ${mfmt.format(dt)}</option>`;
+    }).join("") + `</optgroup><optgroup label="Move to another week"><option value="+1">The week after</option><option value="-1w">The week before</option></optgroup>`;
     grid.innerHTML = recs.map(r=>{
       const m = recipePerServing(r);
       const id = esc(r.id);
@@ -2789,8 +2800,9 @@ function renderWeek(){
         ${r.manual ? "" : `<div class="macros"><span><i style="background:var(--p)"></i><b>${m.p.toFixed(0)} g</b> protein</span><span><i style="background:var(--c)"></i><b>${m.c.toFixed(0)} g</b> carbs</span><span><i style="background:var(--f)"></i><b>${m.f.toFixed(0)} g</b> fat</span></div>`}
         <div class="small">${esc(sub)}</div>
         ${myImpact(recipePersonKcal(r)) ? `<div class="small" style="color:var(--tint);font-weight:600;margin-top:3px">For you: ${esc(myImpact(recipePersonKcal(r)))}</div>` : ""}</div></div>
-        <div class="row" style="margin-top:12px;flex-wrap:nowrap">
-          <select data-day="${id}" aria-label="Day for ${esc(r.name)}">${dayOpts(typeof r.day === "number" ? r.day : null)}</select>
+        <label class="dayrow${typeof r.day === "number" ? "" : " unset"}"><span>Eating on</span>
+          <select data-day="${id}" aria-label="Day you'll eat ${esc(r.name)}">${dayOpts(typeof r.day === "number" ? r.day : null)}</select></label>
+        <div class="row" style="margin-top:10px;flex-wrap:nowrap">
           ${r.manual ? "" : `<div class="stepper"><button type="button" data-adj="-1" data-rid="${id}" aria-label="One portion fewer">−</button><span>${Math.round(recipePortions(r)*10)/10} portion${Math.abs(recipePortions(r)-1) < 0.01 ? "" : "s"}</span><button type="button" data-adj="1" data-rid="${id}" aria-label="One portion more">+</button></div>`}
           ${r.bid && state.book.some(x=>x.id === r.bid && !x.manual) ? `<button class="btn sm gray" data-rview="${esc(r.bid)}" data-rcook="${Math.round(recipePortions(r))}" style="min-height:38px">Recipe</button>` : ""}
           <button class="ic" data-rdel="${id}" aria-label="Remove ${esc(r.name)}" style="margin-left:auto">${ICON.x}</button>
@@ -3028,9 +3040,9 @@ let plWho = "individual";
 segInit("pl-who", v=>{ plWho = v; $("pl-people-wrap").hidden = v !== "group"; });
 $("wk-own").onclick = ()=>{
   const start = keyDate(viewKey());
-  $("pl-day").innerHTML = `<option value="-1">No day yet</option>` + DAY_SHORT.map((n,d)=>{
+  $("pl-day").innerHTML = `<option value="-1">Not set — pick a day</option>` + DAY_LONG.map((n,d)=>{
     const dt = new Date(start); dt.setDate(dt.getDate()+d);
-    return `<option value="${d}">${n} ${dt.getDate()}</option>`;
+    return `<option value="${d}">${dayKey(dt) === dayKey(new Date()) ? "Today, " : ""}${n} ${dt.getDate()} ${dt.toLocaleDateString(LOC,{month:"short"})}</option>`;
   }).join("");
   openSheet("own-sheet");
 };
@@ -3122,6 +3134,7 @@ function renderShop(){
       const by = (needBy[k]||[]);
       why.push((by.length > 1 ? `${by.length} meals use ${fmtG(r.need)} (${by.map(x=>`${x.name} ${fmtG(x.g)}`).join(" + ")})` : `${by.length ? by[0].name + " uses" : "meals use"} ${fmtG(r.need)}`) + (r.have > 0 ? `, you have ${fmtG(r.have)}` : ""));
     }
+    if(r.inBasket != null) why.push(`${fmtG(r.inBasket)} already in the basket — the meals now need ${fmtG(r.buy)} more`);
     if(r.low) why.push(`running low (keep ${fmtG(r.min)})`);
     if(!why.length) why.push("added by you");
     if(r.pack && r.spare >= Math.max(30, 0.15 * r.pack)) why.push(`${r.packs} × ${fmtG(r.pack)} pack leaves ${fmtG(r.spare)} spare`);
@@ -3142,7 +3155,7 @@ function renderShop(){
   /* everything the meals need, accounted for: to get + got + already in stock */
   const have = coveredByStock(shopView());
   const needKeys = Object.keys(weekNeeds(shopView().recipes));
-  const gotNeeded = got.filter(k=>needKeys.includes(k)).length, toGetNeeded = rows.filter(r=>r.need > 0).length;
+  const gotNeeded = got.filter(k=>needKeys.includes(k) && !rows.some(r=>r.key === k)).length, toGetNeeded = rows.filter(r=>r.need > 0).length;
   $("shop-tally").hidden = !needKeys.length;
   $("shop-tally").textContent = `These meals use ${needKeys.length} different ingredient${needKeys.length===1?"":"s"}: ${toGetNeeded} on the shopping list, ${gotNeeded} in the basket, ${have.length} already in stock.` +
     (rows.length - toGetNeeded > 0 ? ` Plus ${rows.length - toGetNeeded} extra${rows.length - toGetNeeded === 1 ? "" : "s"} on the list.` : "");
@@ -3198,7 +3211,8 @@ function shGrams(name, qty, unit){
 function tick(key, grams){
   const row = orderPlan(shopView()).find(r=>r.key === key);
   const g = Math.max(0, grams != null ? grams : (row ? row.buy : (state.shopping[key]||0)));
-  state.bought[bk(key)] = {g};
+  const was = state.bought[bk(key)] ? +state.bought[bk(key)].g || 0 : 0;      // topping up something already in the basket
+  state.bought[bk(key)] = {g: Math.round((was + g)*10)/10};
   delete state.shopping[key];
   cupAdd(state, key, g, true);
   logAct(`put ${titleize(key)} (${fmtG(g)}) in the basket for ${weekName(basketWeek())}`);

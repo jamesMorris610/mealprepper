@@ -1175,7 +1175,12 @@ const UNIT_RE = "kilograms?|kg|grams?|gms?|gr|g|ounces?|oz|pounds?|lbs?|cups?|c|
 
 /* ---------- name matching ---------- */
 function norm(n){ return String(n==null?"":n).trim().toLowerCase().replace(/\s+/g," "); }
-function titleize(n){ return String(n).replace(/(^|[\s(\-])([a-z])/g, (m,a,b)=>a+b.toUpperCase()); }
+function titleize(n){
+  /* the food list's own labels read oddly on a shopping list: "rice (dry)" -> Rice, "sugar (white)" -> White Sugar, "tuna (canned)" -> Tinned Tuna */
+  const q = String(n).match(/^([^()]+?)\s*\((dry|regular|canned|cooked|lean|white|brown|skimmed|semi-skimmed|diet|black|dried|frozen|vanilla)\)$/);
+  if(q) n = /^(dry|regular)$/.test(q[2]) ? q[1] : (q[2] === "canned" ? "tinned" : q[2]) + " " + q[1];
+  return String(n).replace(/(^|[\s(\-])([a-z])/g, (m,a,b)=>a+b.toUpperCase());
+}
 
 const TOKEN_SYN = {yogurt:"yoghurt",yogurts:"yoghurt",tin:"canned",tinned:"canned",can:"canned",minced:"mince",
   zucchini:"courgette",eggplant:"aubergine",chili:"chilli",capsicum:"pepper"};
@@ -1285,11 +1290,24 @@ function findInDB(name){
 const MERGE_STRIP = /\b(skin[\s-]?less|skin[\s-]?on|skin[\s-]?off|with\s+skin|without\s+skin|bone[\s-]?less|bone[\s-]?in|streaky|extra[\s-]?lean|free[\s-]?range|organic|fresh|frozen|chopped|diced|sliced|minced|ground)\b/g;
 const OWN_NAME = {"cilantro":"fresh coriander","coriander":"fresh coriander","coriander leaf":"fresh coriander","fresh cilantro":"fresh coriander","chili powder":"chilli powder","chile powder":"chilli powder",
   "red pepper flakes":"chilli flakes","crushed red pepper":"chilli flakes","chili flakes":"chilli flakes","pepper":"black pepper","ground black pepper":"black pepper","black peppercorns":"black pepper"};
+/* leaves sold as a herb: "kaffir lime leaves" must never be read as limes */
+const LEAF_HERB = /\b(?:(?:kaffir|makrut)\s+)?(lime|curry|bay)\s+lea(?:f|ves)\b|\b(?:kaffir|makrut)\s+(lime)s?\b/i;
+for(const n of ["lime leaves","curry leaves"]) if(!SYN[n]) SYN[n] = "fresh herbs";
+if(!SYN["bay leaves"]) SYN["bay leaves"] = "dried herbs";
 function mergeKey(name){
+  const leaf = String(name||"").match(LEAF_HERB);
+  if(leaf) return (leaf[1] || leaf[2]).toLowerCase() + " leaves";
+  /* a measure left stuck on the front ("tbsp gochujang paste"), stray punctuation ("sukrin: gold"), a choice ("basil or cilantro") */
+  name = firstChoice(norm(String(name||"").replace(/:/g," ")).replace(/^(?:[x×]\s+)?(?:(?:heaped|heaping|level|rounded)\s+)?(?:tbsps?|tsps?|tablespoons?|teaspoons?|cups?|handfuls?|bunch(?:es)?)\s+(?:of\s+)?(?=\S)/,""));
   const db = findInDB(name);
   if(db && FAMILY.has(db)){
     let k = norm(name).replace(/\b(finely|roughly|coarsely|freshly|chopped|diced|sliced|minced|torn|picked|shredded|crushed|cracked|whole|small|large|bunch of|handful of|sprigs? of|leaves|leaf|sprigs?|to taste)\b/g," ").replace(/[^a-z0-9éèñ \-]/g," ").replace(/\s+/g," ").trim();
     k = OWN_NAME[k] || k;
+    /* "dried oregano" and "oregano", "ground cumin" and "cumin" are the same jar */
+    if(db !== "fresh herbs"){
+      const t = k.replace(/^(?:ground|dried)\s+/,"").replace(/^cayenne pepper$/,"cayenne");
+      if(t && t !== k && !DB[t] && !OWN_NAME[t] && findInDB(t) === db) k = t;
+    }
     return k && !DB[k] ? k : (k || db);
   }
   if(db) return db;
@@ -1334,7 +1352,18 @@ function cleanName(s){
   s = s.replace(/\s+(?:plus|or)\s+(?:more|extra|additional|as needed).*$/i," ").replace(/\s+(?:as needed|if needed|optional|divided|at room temperature|room temperature|to taste)\b.*$/i," ");
   s = s.replace(/\b(sifted|trimmed|peeled|halved|quartered|softened|beaten|drained|rinsed|deseeded|seeded|cored|pitted|zested|juiced|packed|loosely|lightly|firmly|cut into .*|to taste|good[\s-]quality|finely|roughly|coarsely|thinly|thickly|freshly|large|small|medium|extra[\s-]large|heaped|heaping|level|rounded|scant|generous)\b/gi," ");
   s = s.replace(/^\s*(?:(?:chopped|diced|sliced|grated|crushed|minced|shredded|cubed|melted)\s+)+(?=fresh\b|\w+\s+(?:onion|garlic|parsley|coriander|cilantro|basil|mint|chives|dill|ginger|carrot|celery|pepper|butter))/i," ");
-  return norm(s.replace(/\s+/g," ").replace(/^(?:of|and|&)\s+/i,"").replace(/\s+(?:and|or|&)$/i,""));
+  return firstChoice(norm(s.replace(/:/g," ").replace(/\s+/g," ").replace(/^(?:of|and|&)\s+/i,"").replace(/\s+(?:and|or|&)$/i,"")));
+}
+/* "thai basil or cilantro" / "cilantro/coriander": a recipe offering a choice — shop for the first one it names */
+function firstChoice(n){
+  if(!n || DB[n] || CUSTOM[n] || SYN[n]) return n;
+  const m = n.match(/^(.{3,}?)(?:\s+or\s+|\s*\/\s*)(.{2,})$/);
+  if(!m || /\d$/.test(m[1])) return n;
+  const a = m[1].trim(), bw = m[2].trim().split(" ");
+  /* "chicken or vegetable stock", "lemon or lime juice": the last word belongs to both */
+  const shared = !a.includes(" ") && bw.length > 1 ? a + " " + bw.slice(1).join(" ") : "";
+  if(shared && findInDB(shared)) return shared;
+  return findInDB(a) ? a : n;
 }
 function unitFactor(u){
   u = String(u).toLowerCase().replace(/\./g,"").replace(/\s+/g," ").trim();
@@ -1372,10 +1401,17 @@ function parseQtyLine(line){
   }
   /* ranges: "2-3 tbsp", "2 to 3", "1 or 2" — use the first number */
   if(hasQty) rest = rest.replace(new RegExp("^(?:-|–|—|to|or)\\s*" + NUM_RE + "\\s*","i"), "");
+  /* "1 heaped tbsp", "2 x tbsp", "1 large handful": the word between the number and the measure isn't part of the name */
+  rest = rest.replace(new RegExp("^(?:[x×]\\s+)?(?:(?:heaped|heaping|level|rounded|scant|generous|large|small|big|good|medium)\\s+)*(?=(?:" + UNIT_RE + "|" + COUNT_RE + ")\\b)","i"), "");
   const done = (name, grams, guess, unit)=>{
     name = cleanName(name);
     return {name, grams: Math.max(0, Math.round(grams*10)/10), guess: !!guess, skip: SEASONING.test(name), qty, unit: unit||"", line: s};
   };
+  /* "5cm piece ginger", "2 inch knob of ginger", "thumb-sized piece of ginger" — a length, not a count */
+  let pm = hasQty ? rest.match(/^-?\s*(cm|centimetres?|centimeters?|inch(?:es)?|in\.|")[\s-]*(?:(?:long|sized?)\s+)?(?:(?:piece|knob|chunk|length|cube|nub)\s+)?(?:of\s+)?(.+)$/i) : null;
+  if(pm) return done(pm[2], qty * (/^c/i.test(pm[1]) ? 5 : 12), true, "piece");
+  pm = rest.match(/^(?:a\s+)?thumb(?:[\s-]*sized?)?(?:[\s-]*(?:piece|knob|chunk|nub))?\s+(?:of\s+)?(.+)$/i);
+  if(pm) return done(pm[1], qty * 15, true, "piece");
   const W = "(" + NUM_RE + ")\\s*-?\\s*(" + UNIT_RE + ")\\b\\.?";
   /* 2 x 400g tins …   |   2 (14 oz) cans …   |   2 14-ounce cans … */
   m = rest.match(new RegExp("^[x×]\\s*\\(?\\s*" + W + "\\s*\\)?\\s*(?:(?:" + PACK_RE + ")\\b\\.?\\s*)?(?:of\\s+)?(.*)$","i"))
@@ -1433,8 +1469,12 @@ function parseQtyLine(line){
   /* 2 onions, 3 eggs — count × typical unit weight */
   const nm = cleanName(rest);
   const key = findInDB(nm);
-  if(key && food(key).unitG) return done(rest, qty * food(key).unitG, true, "each");
-  const out = done(rest, qty * 100, true, "each");
+  /* "8 thai basil leaves", "3 kaffir lime leaves": a few leaves weigh next to nothing */
+  if(hasQty && /\blea(?:f|ves)\b/i.test(rest) && (LEAF_HERB.test(rest) || (key && FAMILY.has(key)))) return done(rest, qty * 0.5, true, "leaf");
+  /* no amount given and it's only there "to serve": a spoonful, not 100 g */
+  const garnish = !hasQty && /\b(?:to serve|for serving|to garnish|for garnish(?:ing)?|to finish|for sprinkling|to sprinkle|for drizzling|to drizzle|to decorate|optional)\b/i.test(s);
+  if(key && food(key).unitG) return done(rest, garnish ? Math.min(15, food(key).unitG) : qty * food(key).unitG, true, "each");
+  const out = done(rest, garnish ? 15 : qty * 100, true, "each");
   if(!hasQty && (out.skip || !key)) out.grams = 0;
   return out;
 }
@@ -1955,7 +1995,7 @@ function leftovers(s){
   for(const [k,c] of Object.entries(cup)){
     if(seen.has(k) || family(k) || (s.bought||{})[k] === undefined && !(+c.g > 0)) continue;
     const after = (+c.g||0) - (need[k]||0);
-    if(after >= 50 && placeFor(s, k) === "fridge") out.push({key: k, spare: Math.round(after), from: "stock", uses: usesOf(k)});
+    if(after >= 50 && placeFor(s, k) === "fridge") out.push({key: k, spare: Math.round(after), have: +c.g||0, from: "stock", uses: usesOf(k)});
   }
   return out.sort((a,b)=> (b.uses.length > 0) - (a.uses.length > 0) || b.spare - a.spare);
 }
@@ -2235,19 +2275,79 @@ function migrateData(s, me){
   out.foods = Object.assign({}, obj(s.foods));
   out.codes = Object.assign({}, obj(s.codes));
   out.book = (Array.isArray(s.book) ? s.book : []).filter(r=>r && r.id && r.name);
+  /* ---- resync: re-read every saved ingredient with the current rules, so old mis-reads fix themselves ----
+     names are re-keyed (and "X and Y" split in two); a weight is only changed where the original recipe line
+     is still on file and now reads at least 4x smaller (the old "8 basil leaves = 800 g" kind of mistake). */
+  const known = k => !!(DB[k] || obj(s.foods)[k]);
+  const splitKey = k => {
+    const nk = known(k) ? k : mergeKey(k);
+    const m = !known(nk) && !SYN[nk] && !/\b(with|for|in|or)\b/.test(nk) ? nk.match(/^(.{3,}?)\s+(?:and|&)\s+(.{3,})$/) : null;
+    return m && findInDB(m[1]) && findInDB(m[2]) && mergeKey(m[1]) !== mergeKey(m[2]) ? [mergeKey(m[1]), mergeKey(m[2])] : [nk];
+  };
+  const reweigh = {}, shrunk = {};                      // book id -> {old item name: factor};  "week|food" -> grams over-asked
+  out.book = out.book.map(b=>{
+    if(!Array.isArray(b.items)) return b;
+    const items = [];
+    for(const it of b.items){
+      if(!it || typeof it !== "object") continue;
+      const keys = splitKey(it.name || it.key || "");
+      let g = +it.grams||0;
+      if(it.line && g > 0){
+        const p = parseQtyLine(it.line), ps = p ? splitCombined([p]).filter(x=>keys.includes(mergeKey(x.name))) : [];
+        const now = ps.length === keys.length ? ps.reduce((t,x)=>t + x.grams, 0) : 0;
+        if(now > 0 && g >= 4 * now){ (reweigh[b.id] = reweigh[b.id] || {})[it.name] = now / g; g = now; }
+      }
+      if(keys.length === 1) items.push(Object.assign({}, it, {key: keys[0], grams: Math.round(g*10)/10}));
+      else for(const k of keys) items.push(Object.assign({}, it, {key: k, name: k, grams: Math.round(g/keys.length*10)/10}));
+    }
+    return Object.assign({}, b, {items});
+  });
+  for(const field of ["shopping","cupboard"]){
+    const dst = {}, r1 = x => Math.round(x*10)/10;
+    for(const [k,v] of Object.entries(out[field])){
+      const keys = splitKey(k);
+      for(const nk of keys){
+        if(typeof v === "number") dst[nk] = r1((dst[nk]||0) + v/keys.length);
+        else { const share = (+v.g||0)/keys.length, had = dst[nk] ? +dst[nk].g||0 : 0;
+          dst[nk] = Object.assign({}, nk === k || !dst[nk] ? v : dst[nk], {g: r1(had + share)}); }
+      }
+    }
+    out[field] = dst;
+  }
+  { const dst = {};
+    for(const [bkKey,v] of Object.entries(out.bought)){
+      const i = bkKey.indexOf("|"), pre = i < 0 ? "" : bkKey.slice(0, i+1), keys = splitKey(i < 0 ? bkKey : bkKey.slice(i+1));
+      for(const nk of keys) dst[pre+nk] = {g: Math.round((((dst[pre+nk]||{}).g||0) + (+v.g||0)/keys.length)*10)/10};
+    }
+    out.bought = dst; }
   out.push = Object.assign({}, obj(s.push));
   out.log = (Array.isArray(s.log) ? s.log : []).filter(x=>x && x.id && x.text).slice(-60);
   out.recipes = (Array.isArray(s.recipes) ? s.recipes : []).filter(r=>r && typeof r === "object").map(r=>{
     const o = Object.assign({}, r);
     if(o.portion == null) o.portion = Math.max(0.25, +o.batches||1);
     o.servings = Math.max(1, +o.servings||1);
-    o.items = (Array.isArray(o.items) ? o.items : []).map(it=>Object.assign({}, it, {key: mergeKey(it.name || it.key || "")}));
+    const rw = reweigh[o.bid] || {};
+    o.items = [].concat(...(Array.isArray(o.items) ? o.items : []).map(it=>{
+      const keys = splitKey(it.name || it.key || ""), gps = (+it.gramsPerServing||0) * (rw[it.name] || 1);
+      /* a weight that was corrected: remember how much too much the list asked for that week */
+      if(rw[it.name] && !o.manual) for(const k of keys){ const t = shrunk[k] = shrunk[k] || {was: 0, cut: 0}, p = Math.max(0, o.servings * (+o.portion||1)) / keys.length; t.was += (+it.gramsPerServing||0) * p; t.cut += ((+it.gramsPerServing||0) - gps) * p; }
+      return keys.length === 1 ? [Object.assign({}, it, {key: keys[0], gramsPerServing: gps})] : keys.map(k=>Object.assign({}, it, {key: k, name: k, gramsPerServing: gps/keys.length}));
+    }));
     if(!o.id) o.id = "r" + hashStr((o.name||"") + "|" + o.items.length + "|" + o.servings + "|" + (o.kcal||""));
     if(!(typeof o.day === "number" && o.day >= 0 && o.day <= 6)) o.day = null;
     return o;
   });
   const seenR = new Set();
   out.recipes.forEach(r=>{ while(seenR.has(r.id)) r.id += "x"; seenR.add(r.id); });
+  /* …and if that too-big amount was ticked into the basket (which puts it in stock), take the excess back out */
+  for(const [k, t] of Object.entries(shrunk)){
+    const mine = Object.keys(out.bought).filter(x=>x.slice(x.indexOf("|") + 1) === k).sort().reverse(), c = out.cupboard[k];
+    const inBasket = mine.reduce((n,x)=>n + (+out.bought[x].g||0), 0);
+    if(!(t.cut > 0) || inBasket < t.was * 0.9) continue;
+    let cut = Math.min(t.cut, inBasket);
+    if(c) c.g = Math.max(0, Math.round(((+c.g||0) - cut)*10)/10);
+    for(const x of mine){ const d = Math.min(cut, +out.bought[x].g||0); out.bought[x].g = Math.round((out.bought[x].g - d)*10)/10; cut -= d; }
+  }
   out.suggestions = (Array.isArray(s.suggestions) ? s.suggestions : []).filter(x=>x && typeof x === "object").map(x=>{
     const o = {id: String(x.id || ("s" + hashStr((x.name||"")+(x.url||"")))), name: String(x.name||"Recipe"), url: String(x.url||""), added: !!x.added, by: x.by||""};
     o.votes = (x.votes && typeof x.votes === "object") ? Object.assign({}, x.votes) : {};
@@ -3452,10 +3552,11 @@ function renderLeft(){
   const list = leftovers(shopView());
   $("left-wrap").hidden = !list.length;
   $("left-list").innerHTML = list.map(x=>{
-    const how = x.from === "pack" ? `${x.packs} × ${fmtG(x.pack)} ${x.packKnown ? "pack" : "pack (typical size)"} for the ${fmtG(x.need)} you need` : "already in your fridge after this week's meals";
+    const how = x.from === "pack" ? `${x.packs} × ${fmtG(x.pack)} ${x.packKnown ? "pack" : "pack (typical size)"} for the ${fmtG(x.need)} you need` : `your stock list says there's ${fmtG(x.have)} in the fridge, and the meals only use ${fmtG(x.have - x.spare)}`;
+    const fix = x.from === "stock" ? `<div class="row" style="margin-top:8px"><button class="btn sm gray" data-leftnone="${esc(x.key)}">I don't have this</button></div>` : "";
     const uses = x.uses.length ? x.uses.slice(0, 4).map(r=>`<div class="row" style="flex-wrap:nowrap;margin-top:8px"><div class="grow small" style="color:var(--ink);font-size:15px">${esc(r.name)} <span class="small">uses ${fmtG(r.grams)}${r.as !== x.key ? " of " + esc(titleize(r.as)) + " — yours would do" : ""}</span></div><button class="btn sm" data-makeadd="${esc(r.id)}" data-useas="${esc(x.key)}" data-usefor="${esc(r.as)}">Add</button></div>`).join("")
       : `<div class="small" style="margin-top:6px">None of your saved recipes use this yet.</div>`;
-    return `<div class="card" style="margin-bottom:12px"><div class="row" style="flex-wrap:nowrap;align-items:flex-start"><div class="grow"><b style="font-size:17px">${esc(titleize(x.key))}</b><div class="small" style="margin-top:2px">${esc(how)}</div></div><span class="pill need">${fmtG(x.spare)} spare</span></div>${uses}</div>`;
+    return `<div class="card" style="margin-bottom:12px"><div class="row" style="flex-wrap:nowrap;align-items:flex-start"><div class="grow"><b style="font-size:17px">${esc(titleize(x.key))}</b><div class="small" style="margin-top:2px">${esc(how)}</div></div><span class="pill need">${fmtG(x.spare)} spare</span></div>${uses}${fix}</div>`;
   }).join("");
 }
 function renderMake(){
@@ -3618,6 +3719,19 @@ $("find-list").addEventListener("click", e=>{
 });
 ["make-open","make-open2"].forEach(id=>{ $(id).onclick = ()=>{ renderMake(); renderWebLinks(); $("web-list").innerHTML = ""; openSheet("make-sheet"); }; });
 $("make-sheet").addEventListener("click", e=>{
+  const none = e.target.closest("[data-leftnone]");
+  if(none){
+    /* the stock list was wrong: take out what the meals don't need, so nothing is left "spare" */
+    const k = none.dataset.leftnone, c = state.cupboard[k];
+    if(!c) return;
+    const keep = Math.max(0, weekNeeds(state.recipes.filter(r=>weekOf(r) >= curWeekKey()))[k] || 0);
+    markUndo();
+    c.g = Math.min(+c.g||0, Math.round(keep*10)/10);
+    logAct(`said there's no spare ${titleize(k)} in stock`);
+    save(); renderShop(); renderMake(); renderWebLinks();
+    offerUndo("Stock corrected", `${titleize(k)} — ${c.g > 0 ? "kept " + fmtG(c.g) + " for your planned meals" : "set to zero"}.`, "🗄️");
+    return;
+  }
   const b = e.target.closest("[data-makeadd]");
   if(!b) return;
   const bk = state.book.find(x=>x.id === b.dataset.makeadd);

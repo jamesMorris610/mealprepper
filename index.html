@@ -79,7 +79,7 @@ main{max-width:640px;margin:0 auto;padding:14px calc(16px + var(--sar)) calc(var
 .gt:first-child{margin-top:4px}
 .gt .link{text-transform:none;letter-spacing:0;font-size:15px;font-weight:500}
 .foot{font-size:13px;color:var(--muted);margin:7px 4px 0;line-height:1.4}
-.card{background:var(--card);border-radius:var(--r);padding:16px;box-shadow:var(--shadow)}
+.card{background:var(--card);border-radius:var(--r);padding:16px;box-shadow:var(--shadow);min-width:0}
 .card + .card{margin-top:12px}
 .list{background:var(--card);border-radius:var(--r);overflow:hidden;box-shadow:var(--shadow)}
 .li{display:flex;align-items:center;gap:12px;padding:11px 14px;min-height:50px;position:relative}
@@ -91,7 +91,7 @@ main{max-width:640px;margin:0 auto;padding:14px calc(16px + var(--sar)) calc(var
 .empty{padding:22px 16px;text-align:center;color:var(--muted);font-size:15px}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .row > .grow{flex:1;min-width:0}
-.stack{display:grid;gap:10px}
+.stack{display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
 .small{font-size:13px;color:var(--muted)}
 
 input[type=text],input[type=number],input[type=password],input[type=url],select,textarea{
@@ -295,7 +295,9 @@ select.loc{width:auto;min-height:34px;padding:4px 30px 4px 12px;font-size:14px;f
 #cup-items .gt{margin-top:18px}
 #pane-cup .qty span{font-size:13px}
 
-.webr{display:flex;gap:12px;align-items:center}
+.webr{display:flex;gap:12px;align-items:center;min-width:0}
+.sheet{overflow-x:hidden}
+#find-list,#web-list{min-width:0;max-width:100%}
 .webr img{width:64px;height:64px;border-radius:12px;object-fit:cover;flex:none;background:var(--fill)}
 
 .step{display:flex;gap:12px;background:var(--card);border-radius:14px;padding:14px;margin-bottom:10px;box-shadow:var(--shadow);font-size:16px;line-height:1.5}
@@ -1165,6 +1167,8 @@ const CUPS = Object.assign({"flour":125,"sugar (white)":200,"sugar (brown)":215,
   "jam":320,"spinach":30,"onion":160,"carrots":125,"mushrooms":90,"broccoli":90,"blueberries":150,"strawberries":150,"frozen peas":145,"tomatoes":180,
   "ricotta":245,"cottage cheese":225,"hummus":245,"pesto":240,"salsa":260,"breadcrumbs":110,"milk chocolate":170,"dark chocolate":170}, /*@CUPS*/{"flour":125,"sugar (white)":200,"sugar (brown)":220,"icing sugar":120,"oats":90,"rice (dry)":185,"butter":227,"honey":340,"milk":245,"cocoa powder":85,"cornflour":128,"maple syrup":320,"double cream":238,"sour cream":230,"peanut butter":258,"walnuts":115,"almonds":143,"quinoa (dry)":170,"couscous (dry)":173,"greek yoghurt":245,"olive oil":216,"water":240,"natural yoghurt":245,"sunflower oil":218,"parmesan":100}/*@*/);
 for(const k of Object.keys(CUPS)) if(DB[k] && !DB[k].cupG) DB[k].cupG = CUPS[k];
+/* things a recipe counts out one by one: weight of a single one */
+for(const [k,g] of Object.entries({"cashews":1.5,"almonds":1.2,"walnuts":4,"pistachios":0.7,"peanuts":0.8,"pecans":2,"hazelnuts":1.2,"brazil nuts":5,"macadamia nuts":2.5,"chestnuts":10,"olives":4,"dates":8,"prunes":8,"dried apricots":8,"dried figs":15,"cherries":8,"grapes":5,"strawberries":12,"raspberries":4,"blackberries":5,"prawns":12,"anchovies":4,"gherkins":30,"capers":0.5,"radish":10,"radishes":10,"sun-dried tomatoes":4})) if(DB[k] && !DB[k].unitG) DB[k].unitG = g;
 const DB_KEYS = Object.keys(DB);
 
 /* kcal per 100 g for a DB key (null if unknown) */
@@ -1492,10 +1496,13 @@ function parseQtyLine(line){
   const key = findInDB(nm);
   /* "8 thai basil leaves", "3 kaffir lime leaves": a few leaves weigh next to nothing */
   if(hasQty && /\blea(?:f|ves)\b/i.test(rest) && (LEAF_HERB.test(rest) || (key && FAMILY.has(key)))) return done(rest, qty * 0.5, true, "leaf");
+  /* "20 cardamom pods", "6 cloves", "2 star anise": whole spices counted out weigh well under a gram each */
+  if(hasQty && key && FAMILY.has(key) && key !== "fresh herbs") return done(rest, qty * 0.5, true, "each");
   /* no amount given and it's only there "to serve": a spoonful, not 100 g */
   const garnish = !hasQty && /\b(?:to serve|for serving|to garnish|for garnish(?:ing)?|to finish|for sprinkling|to sprinkle|for drizzling|to drizzle|to decorate|optional)\b/i.test(s);
   if(key && food(key).unitG) return done(rest, garnish ? Math.min(15, food(key).unitG) : qty * food(key).unitG, true, "each");
-  const out = done(rest, garnish ? 15 : qty * 100, true, "each");
+  /* nothing is counted out in dozens at 100 g apiece: a big count means small things */
+  const out = done(rest, garnish ? 15 : qty * (qty > 12 ? 8 : qty > 4 ? 15 : 100), true, "each");
   if(!hasQty && (out.skip || !key)) out.grams = 0;
   return out;
 }
@@ -3211,6 +3218,8 @@ function ckVoice(){
 }
 /* things a voice trips over: "200g", "1 tbsp", "180C/160C fan", "½" */
 function sayable(t){
+  /* "0.8" -> "0 point 8" (and "1.25" -> "1 point 2 5"), so the full stop isn't taken for the end of a sentence; "1,000" -> "1000" */
+  t = String(t).replace(/(\d),(\d{3})(?!\d)/g,"$1$2").replace(/(\d+)\.(\d+)/g, (m,a,b)=>a + " point " + b.split("").join(" ")).replace(/(^|[^\d\w])\.(\d+)/g, (m,a,b)=>a + "point " + b.split("").join(" "));
   return String(t).replace(/(\d)\s*°?\s*C\b/g,"$1 degrees").replace(/(\d)\s*°\s*F\b/g,"$1 degrees Fahrenheit").replace(/°/g," degrees")
     .replace(/(\d)\s*kg\b/gi,"$1 kilos").replace(/(\d)\s*g\b/g,"$1 grams").replace(/(\d)\s*ml\b/gi,"$1 millilitres").replace(/(\d)\s*l\b/g,"$1 litres").replace(/(\d)\s*cm\b/gi,"$1 centimetres").replace(/(\d)\s*mm\b/gi,"$1 millimetres")
     .replace(/\btbsps?\b\.?/gi,"tablespoons").replace(/\btsps?\b\.?/gi,"teaspoons").replace(/\bmins?\b\.?/gi,"minutes").replace(/\bhrs?\b\.?/gi,"hours").replace(/\bapprox\b\.?/gi,"about")

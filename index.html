@@ -197,6 +197,8 @@ label.fl{display:block;font-size:13px;font-weight:600;color:var(--muted);margin:
 .qty{display:flex;align-items:center;gap:4px;flex:none}
 .qty input{width:74px;min-height:36px;padding:6px 8px;text-align:right;font-variant-numeric:tabular-nums}
 .qty span{font-size:14px;color:var(--muted)}
+.aisle-h{font-size:13px;font-weight:650;color:var(--muted);margin:16px 6px 6px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.aisle-h:first-child{margin-top:2px}
 
 /* ---------- vote ---------- */
 .votes{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;align-items:center}
@@ -472,7 +474,7 @@ select.loc{width:auto;min-height:34px;padding:4px 30px 4px 12px;font-size:14px;f
     <div class="foot" id="sh-auto-note">The list builds itself: what this week's meals need, minus what's in your fridge, freezer and cupboard, plus anything you keep in stock that's running low.</div>
 
     <div class="gt"><span id="sh-count">To get</span></div>
-    <div class="list" id="sh-items"></div>
+    <div id="sh-items"></div>
     <button class="btn block" id="sh-sains" type="button" style="margin-top:12px" hidden>Shop this list at Sainsbury's</button>
 
     <div id="sh-got-wrap" hidden>
@@ -2001,6 +2003,52 @@ function placeOf(key){
   return PLACE_FRIDGE.test(k) ? "fridge" : "cupboard";
 }
 function placeFor(s, key){ const c = (s.cupboard||{})[key]; return (c && c.loc) || placeOf(key); }
+/* ---------- shopping-list aisles ----------
+   Every item on the list is sorted into the part of the shop it's found in, in roughly the order you walk round.
+   Known foods are listed by name; anything else (scanned or typed) is placed by the words in its name. */
+const AISLES = [["veg","Veg & salad","🥦"],["fruit","Fruit","🍎"],["meat","Meat & poultry","🥩"],["fish","Fish & seafood","🐟"],["dairy","Dairy & eggs","🥛"],
+  ["chilled","Chilled & vegetarian","🧆"],["bakery","Bread & bakery","🍞"],["grains","Pasta, rice & grains","🍚"],["tins","Tins & jars","🥫"],
+  ["sauces","Oils, sauces & condiments","🫙"],["spices","Herbs, spices & stock","🧂"],["baking","Baking, nuts & spreads","🧁"],["snacks","Snacks & treats","🍫"],
+  ["frozen","Frozen","❄️"],["drinks","Drinks","🥤"],["house","Household","🧻"],["other","Everything else","🛒"]];
+const AISLE_OF = {};
+for(const [a, list] of Object.entries(/*@AISLEMAP*/{"meat":"chicken breast|chicken thigh|chicken wings|chicken liver|chicken sausage|rotisserie chicken|turkey breast|turkey mince|beef mince (lean)|beef mince (regular)|beef sirloin steak|beef ribeye|beef fillet|beef braising steak|beef shank|beef oxtail|beef liver|kidney|lamb chop|lamb leg|lamb mince|lamb shoulder|pork mince|pork chop|pork loin|pork belly|pork sausage meat|bacon|ham|gammon joint|salami|chorizo|pepperoni|prosciutto|duck breast|venison|rabbit|sausages","fish":"salmon|smoked salmon|trout|sea bass|cod|haddock|tuna steaks|mackerel|prawns|shrimp|squid|crab|lobster|scallops|oysters","tins":"tuna (canned)|sardines (canned)|chickpeas (canned)|black beans (canned)|kidney beans (canned)|butter beans|baked beans|sweetcorn (canned)|tinned tomatoes|chopped tomatoes|tomato puree|tomato soup|coconut milk","chilled":"tofu|firm tofu|tempeh|seitan|halloumi|falafel|quorn|veggie sausage|veggie burger|hummus","dairy":"eggs|milk|milk (semi-skimmed)|milk (skimmed)|oat milk|almond milk|soy milk|greek yoghurt|natural yoghurt|skyr|double cream|single cream|sour cream|creme fraiche|cream cheese|ricotta|mozzarella|feta|parmesan|stilton|brie|red leicester|cottage cheese|cheddar cheese|butter|margarine","sauces":"ghee|tomato sauce|ketchup|cranberry sauce|soy sauce|fish sauce|worcestershire sauce|sriracha|bbq sauce|vinegar|mayonnaise|light mayonnaise|curry paste|tikka masala sauce|salsa|pesto|garlic sauce|mustard|olive oil|sunflower oil|rapeseed oil|coconut oil","baking":"condensed milk|flour|honey|maple syrup|sugar (white)|sugar (brown)|jam|marmite|peanut butter|almonds|walnuts|cashews|mixed nuts|baking powder|bicarbonate of soda|yeast (dried)|vanilla extract|cocoa powder|cornflour|icing sugar","other":"whey protein powder","grains":"rice (dry)|rice (cooked)|pasta (dry)|pasta (cooked)|noodles (dry)|noodles (cooked)|couscous (dry)|quinoa (dry)|quinoa (cooked)|oats|granola|muesli|corn flakes|weetabix|shredded wheat|special k|rice krispies|lentils (dry)|lentils (cooked)|chickpeas (dry)|black beans (dry)","bakery":"bread|wholemeal bread|seeded bread|bagel|croissant|pitta bread|naan|flour tortilla|pizza base|crumpet|muffin|doughnut|pancakes|waffles|cake|breadcrumbs","frozen":"fries|mixed frozen veg|frozen peas|frozen berries|frozen chips|hash browns|fish fingers|chicken nuggets|frozen pizza|lasagne (frozen)|onion rings|ice cream (vanilla)|magnum","veg":"broccoli|spinach|potatoes|sweet potato|avocado|green beans|onion|spring onion|shallot|brussels sprouts|leek|carrots|mushrooms|red pepper|courgette|aubergine|tomatoes|cucumber|celery|cabbage|lettuce|kale|parsnip|garlic|ginger|chilli|butternut squash|cauliflower|fresh herbs","fruit":"banana|apple|orange|pear|grapes|blueberries|strawberries|lemon|lime","spices":"chicken stock|beef stock|gravy granules|salt|spice (ground)|dried herbs|stock cube","snacks":"rice cakes|oatcakes|water crackers|digestives|custard creams|hobnobs|oreos|shortbread|crisps|walkers crisps|pringles|doritos|milk chocolate|cadbury dairy milk|mars bar|snickers|kitkat|twix|maltesers|smarties|dark chocolate|white chocolate|granola bar|protein bar|flapjack","drinks":"water|orange juice|apple juice|cola|cola (diet)|lemonade|energy drink|beer|cider|red wine|white wine|prosecco|vodka|gin|whisky|rum|coffee (black)|latte"})) for(const k of list.split("|")) AISLE_OF[k] = a;
+const AISLE_RULES = [
+  ["spices", /\bsalt\b|spice|seasoning|\bstock\b|\boxo\b|bouillon|gravy|peppercorn|paprika|garam masala|bay lea|\brub\b|(?<!baking |cocoa |milk |protein |custard |washing )powder/],
+  ["tins", /canned|tinned|\btins?\b|\bjar\b|passata|puree|sun-dried|\bolives\b|capers|gherkin|artichoke hearts|bamboo shoots|water chestnut|coconut (?:milk|cream)|sauerkraut|anchov|mushy peas|\bsoup\b|dried (?:porcini|mushroom)|(?:baked|kidney|black|butter|cannellini|refried|black-eyed|haricot|borlotti|pinto) beans/],
+  ["sauces", /\boil\b|sauce|vinegar|ketchup|mayo|mustard|paste\b|\bmiso\b|tahini|molasses|gochujang|chutney|sriracha|salsa|pesto|salad cream|horseradish|dressing|mirin|rice wine|\blard\b|\bsuet\b|shortening|\bfat\b|(?:lemon|lime) juice|pickle|relish|\bnori\b|marinade/],
+  ["baking", /flour|sugar(?! snap)|syrup|treacle|extract|essence|gelatine|cocoa|yeast|baking|bicarb|cornmeal|masa harina|matzo meal|tapioca|desiccated|marzipan|mixed peel|sponge fingers|honey|\bjam\b|marmalade|spread\b|nut butter|peanut butter|marmite|(?:rose|blossom) water|cream of tartar|condensed|milk powder|evaporated|starter|custard|raisins|sultanas|^currants$|\bdates\b|prunes|dried (?:cherr|cranberr|figs?|apricot|fruit)|crystallised|sprinkles|food colou?ring|\b(?:wal|hazel|chest|pea|cob)?nuts?\b|almonds?|walnuts?|cashews?|pecans?|pistachios?|seeds?\b|linseed|flaxseed/],
+  ["snacks", /crisps|chocolate|biscuit|pretzel|popcorn|marshmallow|jaffa|cracker|rice cakes|oatcakes|\bbars?\b|sweets|flapjack|cookie/],
+  ["drinks", /juice|\bwine\b|\bbeer\b|lager|\bcider\b|liqueur|sherry|\bport\b|\bsake\b|brandy|tequila|vermouth|madeira|\brum\b|\bgin\b|vodka|whisky|prosecco|champagne|cola\b|lemonade|cordial|\bwater\b|\bteas?\b|coffee|latte|energy drink|smoothie/],
+  ["grains", /\brice\b|pasta|spaghetti|noodle|couscous|quinoa|\boats?\b|farro|barley|bulgur|wheat|millet|amaranth|polenta|semolina|lentil|\(dry\)|mung beans|cereal|flakes|weetabix|granola|muesli|porridge/],
+  ["bakery", /bread|\bbuns?\b|\brolls?\b|brioche|scone|bagel|\bwraps?\b|tortilla|taco shell|pitta|naan|crumpet|muffin|croissant|loaf|mince pies?|(?<!black )pudding|crouton|\bcakes?\b|pancake|waffle|doughnut|pizza base/],
+  ["chilled", /veggie|vegan|quorn|tofu|tempeh|seitan|meat[\s-]free|plant[\s-]based|falafel|hummus|houmous|tzatziki|pastry|wonton|coleslaw|\bdips?\b|kimchi|fresh (?:pasta|soup|pesto)/],
+  ["fish", /salmon|trout|\bbass\b|\bcod\b|haddock|mackerel|tuna|sardine|prawn|shrimp|squid|crab\b|lobster|scallop|oyster|mussel|clams?\b|swordfish|caviar|\bfish\b|seafood|kipper|pollock|plaice|\bsole\b/],
+  ["meat", /chicken|turkey|beef|lamb|pork|bacon|\bham\b|gammon|sausage|\bmince\b|steak|veal|duck|goose|quail|poussin|venison|rabbit|black pudding|mortadella|foie gras|liver|kidney|brisket|\bribs?\b|tongue|snails|salami|chorizo|pepperoni|prosciutto|pancetta|meatball|burger|oxtail/],
+  ["dairy", /milk|cream|cr[eè]me|leicester|cheese|yoghurt|yogurt|butter(?!nut)|\beggs?\b|kefir|quark|mascarpone|paneer|gruy|gorgonzola|fontina|wensleydale|provolone|fromage|half and half|cheddar|mozzarella|feta|parmesan|\bbrie\b|stilton|ricotta|halloumi|skyr|margarine|ghee/],
+  ["fruit", /apple|banana|berr(?:y|ies)|cherr(?:y|ies)|grape|orange|lemon(?!grass)|\blimes?\b|mango|melon|peach|pears?\b|plums?\b|apricot|\bfigs?\b|kiwi|papaya|persimmon|pomegranate|passion fruit|nectarine|quince|kumquat|rhubarb|currants|clementine|satsuma|tangerine|\bzest\b|fruit/],
+  ["veg", /potato|onion|shallot|garlic|ginger|chilli|pepper|tomat|carrot|broccoli|spinach|cabbage|lettuce|rocket|kale|chard|pak choi|mushroom|courgette|aubergine|cucumber|celer|leek|cauliflower|sprouts?\b|asparagus|beans?\b|peas?\b|mangetout|radish|beetroot|swede|turnip|parsnip|squash|pumpkin|fennel|chicory|artichoke|okra|plantain|sweetcorn|\bcorn\b|watercress|salad|lemongrass|avocado|kohlrabi|jicama|chayote|cardoon|purslane|edamame|herbs?\b|coriander|parsley|basil|\bmint\b|chives|\bdill\b|thyme|rosemary|\bsage\b|veg/]
+];
+const aisleCache = {};
+function aisleOf(key){
+  const k = String(key||"").toLowerCase();
+  if(k in aisleCache) return aisleCache[k];
+  const byName = n => { for(const [a, re] of AISLE_RULES) if(re.test(n)) return a; return null; };
+  let a;
+  if(AISLE_OF[k] && !/frozen/.test(k)) a = AISLE_OF[k];
+  else if(PLACE_FREEZER.test(k)) a = "frozen";
+  else if(family(k)) a = family(k) === "fresh herbs" ? "veg" : "spices";
+  else if(NONFOOD.test(k) && !DB[k]) a = "house";
+  else {
+    a = byName(k);
+    if(!a){ const db = findInDB(k); a = db ? (AISLE_OF[db] || byName(db)) : null; }
+  }
+  return (aisleCache[k] = a || "other");
+}
+/* rows (or keys) in shop-walk order: by aisle, then by name */
+const AISLE_POS = Object.fromEntries(AISLES.map((a,i)=>[a[0], i]));
+function byAisle(rows){
+  return rows.slice().sort((x,y)=>AISLE_POS[aisleOf(x.key)] - AISLE_POS[aisleOf(y.key)] || x.key.localeCompare(y.key));
+}
 function cupAdd(s, key, grams, bought){
   const c = s.cupboard[key] = s.cupboard[key] || {g:0};
   c.g = Math.max(0, Math.round(((+c.g||0) + grams)*10)/10);
@@ -3181,8 +3229,8 @@ function renderShop(){
   $("sh-got-title").textContent = `In basket — ${weekName(basketWeek())} (${got.length})`;
   $("sh-sains").hidden = !rows.length;
   const list = $("sh-items");
-  if(!rows.length) list.innerHTML = `<div class="empty">${got.length ? "All done — everything's in the basket." : "Nothing to buy. Add a meal to the week and what you need appears here."}</div>`;
-  else list.innerHTML = rows.map(r=>{
+  if(!rows.length) list.innerHTML = `<div class="list"><div class="empty">${got.length ? "All done — everything's in the basket." : "Nothing to buy. Add a meal to the week and what you need appears here."}</div></div>`;
+  else { const rowHtml = r=>{
     const k = r.key, why = [];
     if(r.need > 0){
       const by = (needBy[k]||[]);
@@ -3197,7 +3245,13 @@ function renderShop(){
         <span class="sub">${[kcalNote(k, r.buy), `<a href="${esc(sainsUrl(k))}" target="sainsburys" rel="noopener">Sainsbury's</a>`].filter(Boolean).join(" · ")}</span></div>
       <div class="qty"><input type="number" min="0" step="any" inputmode="decimal" value="${r.buy}" data-qty="${esc(k)}" aria-label="Grams of ${esc(k)}"><span>g</span></div>
       <button class="ic" data-sdel="${esc(k)}" aria-label="Don't need ${esc(k)}">${ICON.x}</button></div>`;
-  }).join("");
+  };
+    /* grouped by where it is in the shop, in the order you walk round */
+    list.innerHTML = AISLES.map(a=>{
+      const rs = rows.filter(r=>aisleOf(r.key) === a[0]);
+      return rs.length ? `<div class="aisle-h"><span>${a[2]} ${a[1]}</span><span>${rs.length}</span></div><div class="list">${rs.map(rowHtml).join("")}</div>` : "";
+    }).join("");
+  }
   $("sh-got-wrap").hidden = !got.length;
   $("sh-got").innerHTML = got.map(k=>{
     const g = basket[k].g, need = weekNeeds(shopView().recipes)[k] || 0, have = (shopView().cupboard[k]||{}).g || 0;
@@ -3602,7 +3656,7 @@ function ssDiff(){
 }
 $("ss-g").addEventListener("input", ssDiff);
 $("sh-sains").onclick = ()=>{
-  ssQueue = orderPlan(shopView()).map(r=>r.key); ssTotal = ssQueue.length; ssDone = 0;
+  ssQueue = byAisle(orderPlan(shopView())).map(r=>r.key); ssTotal = ssQueue.length; ssDone = 0;
   if(!ssTotal) return;
   openSheet("sains-sheet"); ssShow();
 };

@@ -440,6 +440,12 @@ select.loc{width:auto;min-height:34px;padding:4px 30px 4px 12px;font-size:14px;f
   <div id="pane-list">
     <div class="row" id="shop-scope-wrap" hidden style="margin-bottom:12px;flex-wrap:nowrap"><span class="small" style="flex:none">Shopping for</span>
       <select id="shop-scope" aria-label="Which weeks to shop for" style="min-height:38px"><option value="this">This week</option><option value="both">This week and next</option><option value="all">Every week I've planned</option></select></div>
+    <div class="gt" style="margin-top:4px"><span id="shop-meals-title">This list is for</span></div>
+    <div class="list" id="shop-meals"></div>
+    <details id="shop-log-wrap" style="margin:12px 4px 0"><summary class="small" style="cursor:pointer;color:var(--tint);font-weight:600" id="shop-log-sum">Recent changes</summary>
+      <div class="list" id="shop-log" style="margin-top:8px"></div>
+      <div class="small" style="margin-top:6px">Everything anyone in your group does to the plan, the list or the stock is recorded here, so you can see why something appeared or disappeared.</div></details>
+    <div class="gt">Add something extra</div>
     <div class="card stack">
       <input type="text" id="sh-name" list="db-list" placeholder="Add an extra, e.g. kitchen roll" autocomplete="off" enterkeyhint="next">
       <div class="row">
@@ -2065,6 +2071,7 @@ function mergeState(base, local, remote){
   out.codes = merge3Map(base.codes, local.codes, remote.codes);
   out.book = merge3List(base.book, local.book, remote.book);
   out.push = merge3Map(base.push, local.push, remote.push);
+  out.log = merge3List(base.log, local.log, remote.log).sort((x,y)=>(x.ts||0)-(y.ts||0)).slice(-60);
   out.recipes = merge3List(base.recipes, local.recipes, remote.recipes);
   /* suggestions: merge the card and the votes separately so two people voting at once both count */
   const strip = arr => (arr||[]).map(s=>Object.assign({}, s, {votes:undefined}));
@@ -2125,6 +2132,7 @@ function migrateData(s, me){
   out.codes = Object.assign({}, obj(s.codes));
   out.book = (Array.isArray(s.book) ? s.book : []).filter(r=>r && r.id && r.name);
   out.push = Object.assign({}, obj(s.push));
+  out.log = (Array.isArray(s.log) ? s.log : []).filter(x=>x && x.id && x.text).slice(-60);
   out.recipes = (Array.isArray(s.recipes) ? s.recipes : []).filter(r=>r && typeof r === "object").map(r=>{
     const o = Object.assign({}, r);
     if(o.portion == null) o.portion = Math.max(0.25, +o.batches||1);
@@ -2404,6 +2412,13 @@ function personSeg(id, current, onPick){
     b.onclick = ()=>onPick(p.id);
     ctl.appendChild(b);
   }
+}
+
+/* ---------- activity log: who changed what, shared with the group ---------- */
+function logAct(text){
+  if(!Array.isArray(state.log)) state.log = [];
+  state.log.push({id: uid("l"), ts: Date.now(), by: myId(), text: String(text).slice(0, 160)});
+  if(state.log.length > 60) state.log = state.log.slice(-60);
 }
 
 /* ---------- weeks: every planned meal belongs to a week (the Monday's date) ---------- */
@@ -2753,6 +2768,7 @@ $("swap-list").addEventListener("click", e=>{
   if(to){
     markUndo();
     const n = swapWeekTo(weekState(), to.dataset.swapg, to.dataset.swapto);
+    if(n) logAct(`switched ${weekName(viewKey())}'s ${to.dataset.swapg} to ${titleize(to.dataset.swapto)}`);
     if(!n){ undoSnap = null; renderUndo(); renderSwaps(); toast("Already using " + titleize(to.dataset.swapto), "Nothing needed changing.", "ℹ️"); return; }
     save(); renderWeek(); renderShop(); renderToday(); renderPlan();
     offerUndo("Switched to " + titleize(to.dataset.swapto), `${n} ingredient${n===1?"":"s"} changed. Calories and the shopping list are updated; your saved recipes are untouched.`, "🔁");
@@ -2861,6 +2877,7 @@ sheetClose["recipe-sheet"] = ()=>{ if(rvLock){ try{ rvLock.release(); }catch(e){
 function weekFromBook(b, portion){
   b.uses = (b.uses||0) + 1;
   coverWeek(viewKey());
+  logAct(`added ${b.name} to ${weekName(viewKey())}`);
   if(b.manual) return {id: uid("r"), week: viewKey(), bid: b.id, name: b.name, manual:true, kind: b.kind, shared: !!b.shared, people: b.people||1, kcal: b.kcal, servings:1, portion:1, items:[], day:null, by: myId()};
   const servings = Math.max(1, b.servings||1);
   return {id: uid("r"), week: viewKey(), bid: b.id, name: b.name, servings, portion: portion||1, day: null, url: b.url||"", by: myId(),
@@ -2894,12 +2911,14 @@ $("meals-grid").addEventListener("click", async e=>{
     if(!r) return;
     const want = Math.min(60, Math.max(1, Math.round(recipePortions(r)) + parseInt(adj.dataset.adj, 10)));
     r.portion = want / Math.max(1, +r.servings||1);
+    logAct(`changed ${r.name} to ${want} portion${want===1?"":"s"}`);
     save(); renderWeek(); renderShop(); renderPlan();
   } else if(del){
     const r = state.recipes.find(x=>x.id === del.dataset.rdel);
     if(!r) return;
     markUndo();
     state.recipes = state.recipes.filter(x=>x.id !== r.id);
+    logAct(`removed ${r.name} from ${weekName(weekOf(r))}`);
     save(); renderWeek(); renderShop(); renderPlan(); renderToday();
     offerUndo("Meal removed", `${r.name} is off this week's plan and the shopping list has adjusted. It's still in your recipe book.`, "🗑️");
   }
@@ -2912,6 +2931,7 @@ $("meals-grid").addEventListener("change", e=>{
   if(sel.value === "+1" || sel.value === "-1w"){
     markUndo();
     r.week = weekShift(weekOf(r), sel.value === "+1" ? 1 : -1); r.day = null;
+    logAct(`moved ${r.name} to ${weekName(r.week)}`);
     coverWeek(r.week);
     save(); setTimeout(()=>{ renderAll(); offerUndo("Moved to " + weekName(r.week), r.name, "📅"); }, 0);
     return;
@@ -2930,6 +2950,7 @@ $("wk-close").onclick = async ()=>{
   state.history.push({at: new Date().toISOString(), meals: t.plans, kcal: Math.round(t.kcal)});
   const used = weekNeeds(recs);
   for(const [k,g] of Object.entries(used)) if(state.cupboard[k]) cupAdd(state, k, -g);
+  logAct(`closed ${weekName(vk)} (${t.plans} meal${t.plans>1?"s":""})`);
   const gone = new Set(recs.map(r=>r.id));
   state.recipes = state.recipes.filter(r=>!gone.has(r.id));
   if(vk === curWeekKey()){ state.shopping = {}; state.bought = {}; }
@@ -2961,6 +2982,7 @@ $("pl-add").onclick = ()=>{
   const bk = bookSave({name, manual:true, kind: $("pl-kind").value, shared, people, kcal});
   bk.uses = (bk.uses||0) + 1;
   coverWeek(viewKey());
+  logAct(`added ${name} to ${weekName(viewKey())}`);
   state.recipes.push({id: uid("r"), week: viewKey(), bid: bk.id, name, manual:true, kind: $("pl-kind").value, shared, people, kcal, servings:1, portion:1, items:[], day: day >= 0 ? day : null, by: myId()});
   $("pl-name").value = ""; $("pl-kcal").value = "";
   save(); renderWeek(); renderPlan();
@@ -2991,6 +3013,17 @@ function renderShop(){
   $("shop-scope").value = shopScope;
   const ahead = state.recipes.some(r=>weekOf(r) > curWeekKey());
   $("shop-scope-wrap").hidden = !ahead && shopScope === "this";
+  /* which meals this list is built from */
+  const sv = shopView(), scopeName = shopScope === "both" ? "this week and next" : shopScope === "all" ? "every planned week" : "this week";
+  $("shop-meals-title").textContent = `This list is for ${sv.recipes.length} meal${sv.recipes.length===1?"":"s"} — ${scopeName}`;
+  $("shop-meals").innerHTML = sv.recipes.length ? sv.recipes.map(r=>{
+    const n = Math.round(recipePortions(r)*10)/10, nIng = (r.items||[]).length;
+    return `<div class="li" style="min-height:44px;padding-top:8px;padding-bottom:8px"><div class="grow"><b style="font-weight:600">${esc(r.name)}</b><span class="sub">${r.manual ? "your own meal — nothing to buy" : `${n} portion${n===1?"":"s"} · ${nIng} ingredient${nIng===1?"":"s"}`}${shopKeys().length > 1 ? " · " + esc(weekName(weekOf(r))) : ""}${r.by && r.by !== myId() ? " · added by " + esc(nameOf(r.by)) : ""}</span></div></div>`;
+  }).join("") : `<div class="empty">No meals are planned for ${scopeName}, so the list only holds things you added yourself.</div>`;
+  const log = (state.log||[]).slice(-12).reverse();
+  $("shop-log-wrap").hidden = !log.length;
+  $("shop-log-sum").textContent = log.length ? `Recent changes — last: ${nameOf(log[0].by)} ${log[0].text}` : "Recent changes";
+  $("shop-log").innerHTML = log.map(x=>`<div class="li" style="min-height:40px;padding-top:7px;padding-bottom:7px"><div class="grow"><b style="font-weight:500;font-size:15px">${esc(nameOf(x.by))} ${esc(x.text)}</b><span class="sub">${new Date(x.ts).toLocaleString(LOC, {weekday:"short", hour:"2-digit", minute:"2-digit"})}</span></div></div>`).join("");
   const rows = shopPacks(shopView());
   /* which meals each ingredient is for, so a combined line shows its working */
   const needBy = {};
@@ -3082,12 +3115,14 @@ function tick(key, grams){
   state.bought[key] = {g};
   delete state.shopping[key];
   cupAdd(state, key, g, true);
+  logAct(`ticked off ${titleize(key)} (${fmtG(g)})`);
 }
 $("sh-add").onclick = ()=>{
   const name = $("sh-name").value.trim();
   if(!name){ toast("Type an item first", "", "✏️"); $("sh-name").focus(); return; }
   const r = shGrams(name, parseFloat($("sh-qty").value), $("sh-unit").value);
   const key = addItem(name, r.grams);
+  logAct(`added ${titleize(key)} to the list`);
   $("sh-name").value = ""; $("sh-qty").value = "";
   save(); renderShop();
   const kc = food(key) ? dbKcal100(key) : null;
@@ -3104,12 +3139,14 @@ $("pane-list").addEventListener("click", e=>{
     cupAdd(state, k, -g);
     if(state.cupboard[k]) state.cupboard[k].buys = Math.max(0, (+state.cupboard[k].buys||1) - 1);
     delete state.bought[k];
+    logAct(`unticked ${titleize(k)}`);
     if(!orderPlan(shopView()).some(r=>r.key === k)) state.shopping[k] = g;
   }
   else if((b = t("[data-sdel]"))){
     const k = b.dataset.sdel, row = orderPlan(shopView()).find(r=>r.key === k);
     markUndo();
     delete state.shopping[k];
+    logAct(row && row.auto >= 1 ? `took ${titleize(k)} off the list (marked as already in stock)` : `removed ${titleize(k)} from the list`);
     if(row && row.auto >= 1){ cupAdd(state, k, row.auto); setTimeout(()=>offerUndo("Marked as already in stock", `${titleize(k)}: ${fmtG(row.auto)} added to your ${placeName(placeFor(state, k))} so it isn't asked for again.`, "🗄️"), 0); }
     else setTimeout(()=>offerUndo("Removed from the list", titleize(k), "🗑️"), 0);
   }
@@ -3134,6 +3171,7 @@ $("sh-clear").onclick = async ()=>{
   if(!(await ask("Tidy the list?", "This removes the items you typed in yourself and empties the Got section. Anything your meals need stays on the list, and your stock isn't touched.", "Tidy up", true))) return;
   markUndo();
   state.shopping = {}; state.bought = {};
+  logAct("tidied the list (cleared hand-added items and ticks)");
   save(); renderShop();
   offerUndo("List tidied", "Hand-added items and ticks cleared.", "🧹");
 };
@@ -3158,6 +3196,7 @@ $("cup-add").onclick = ()=>{
   if(!(r.grams > 0)){ toast("How much?", "Enter a quantity so the app knows what's left.", "✏️"); $("cup-qty").focus(); return; }
   const key = mergeKey(name);
   cupAdd(state, key, r.grams);
+  logAct(`added ${fmtG(r.grams)} of ${titleize(key)} to stock`);
   $("cup-name").value = ""; $("cup-qty").value = "";
   save(); renderShop();
   toast(`Added to the ${placeName(placeFor(state, key))}`, `${titleize(key)} · ${fmtG(state.cupboard[key].g)}` + (r.note ? ` (${r.note})` : ""), "🗄️");
@@ -3165,7 +3204,7 @@ $("cup-add").onclick = ()=>{
 $("cup-name").addEventListener("keydown", e=>{ if(e.key === "Enter") $("cup-qty").focus(); });
 $("cup-items").addEventListener("click", e=>{
   const del = e.target.closest("[data-cupdel]"), keep = e.target.closest("[data-cupkeep]");
-  if(del){ markUndo(); delete state.cupboard[del.dataset.cupdel]; setTimeout(()=>offerUndo("Removed from stock", titleize(del.dataset.cupdel), "🗑️"), 0); }
+  if(del){ markUndo(); delete state.cupboard[del.dataset.cupdel]; logAct(`removed ${titleize(del.dataset.cupdel)} from stock`); setTimeout(()=>offerUndo("Removed from stock", titleize(del.dataset.cupdel), "🗑️"), 0); }
   else if(keep){
     const c = state.cupboard[keep.dataset.cupkeep];
     if(c.min > 0) delete c.min;
@@ -3175,7 +3214,7 @@ $("cup-items").addEventListener("click", e=>{
 });
 $("cup-items").addEventListener("change", e=>{
   const g = e.target.closest("input[data-cupg]"), m = e.target.closest("input[data-cupmin]");
-  if(g) state.cupboard[g.dataset.cupg].g = Math.max(0, Math.round((parseFloat(g.value)||0)*10)/10);
+  if(g){ state.cupboard[g.dataset.cupg].g = Math.max(0, Math.round((parseFloat(g.value)||0)*10)/10); logAct(`set ${titleize(g.dataset.cupg)} in stock to ${fmtG(state.cupboard[g.dataset.cupg].g)}`); }
   else if(e.target.closest("select[data-cuploc]")){ const sl = e.target.closest("select[data-cuploc]"); state.cupboard[sl.dataset.cuploc].loc = sl.value; }
   else if(m) state.cupboard[m.dataset.cupmin].min = Math.max(1, Math.round(parseFloat(m.value)||1));
   else return;
@@ -4302,6 +4341,7 @@ function cupFromScan(code, res, keyText, g){
   const row = orderPlan(shopView()).find(r=>r.key === key);
   cupAdd(state, key, g, true);
   if(row && g >= row.buy - 0.5){ state.bought[key] = {g}; delete state.shopping[key]; }
+  logAct(`scanned ${titleize(key)} (${fmtG(g)}) into stock` + (row ? " and ticked it off" : ""));
   save(); renderShop();
   bcTally++;
   const t = $("bc-cup-tally"); t.hidden = false; t.textContent = `${bcTally} item${bcTally===1?"":"s"} added this session. Keep scanning, or tap Done.`;

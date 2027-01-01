@@ -301,8 +301,11 @@ select.loc{width:auto;min-height:34px;padding:4px 30px 4px 12px;font-size:14px;f
 .step{display:flex;gap:12px;background:var(--card);border-radius:14px;padding:14px;margin-bottom:10px;box-shadow:var(--shadow);font-size:16px;line-height:1.5}
 .step i{flex:none;width:28px;height:28px;border-radius:50%;background:var(--tint-soft);color:var(--tint);font-style:normal;font-weight:700;font-size:14px;display:flex;align-items:center;justify-content:center}
 .step.done{opacity:.45}
+#cook-sheet .sheet{min-height:70vh;min-height:70dvh}
+.ck-step{background:var(--card);border-radius:16px;padding:18px;box-shadow:var(--shadow);font-size:20px;line-height:1.5;min-height:180px}
+.ck-step .n{display:block;font-size:13px;font-weight:700;color:var(--tint);margin-bottom:6px;text-transform:uppercase;letter-spacing:.3px}
 #rv-ings .li{min-height:44px;padding-top:9px;padding-bottom:9px}
-#rv-ings .amt{flex:none;min-width:68px;font-weight:650;font-variant-numeric:tabular-nums}
+#rv-ings .amt,#ck-body .amt{flex:none;min-width:68px;font-weight:650;font-variant-numeric:tabular-nums}
 
 .photos{display:flex;gap:8px;overflow-x:auto;-webkit-overflow-scrolling:touch;margin:-4px -4px 12px;padding:4px;scrollbar-width:none}
 .photos::-webkit-scrollbar{display:none}
@@ -772,6 +775,21 @@ select.loc{width:auto;min-height:34px;padding:4px 30px 4px 12px;font-size:14px;f
 </div></div>
 
 <!-- ================= SHEET: read a recipe ================= -->
+<!-- ================= SHEET: cook step by step ================= -->
+<div class="sheet-wrap" id="cook-sheet"><div class="sheet" role="dialog" aria-label="Cook step by step">
+  <div class="grab"></div>
+  <div class="sheet-h"><h2 id="ck-title">Cook</h2><button class="btn plain" data-close type="button">Done</button></div>
+  <div class="small" id="ck-progress"></div>
+  <div class="bar" style="margin:8px 0 14px"><i id="ck-bar"></i></div>
+  <div id="ck-body"></div>
+  <div class="row" style="margin-top:14px;flex-wrap:nowrap">
+    <button class="btn gray" id="ck-prev" type="button" style="flex:1;min-height:52px">Previous</button>
+    <button class="btn" id="ck-next" type="button" style="flex:1;min-height:52px">Next</button>
+  </div>
+  <button class="btn gray block" id="ck-say" type="button" style="margin-top:10px;min-height:48px" aria-pressed="false">🔊 Read it out</button>
+  <div class="foot" id="ck-note">The screen stays on while you cook. Read it out uses your phone's own voice, and carries on reading each step as you move through them.</div>
+</div></div>
+
 <div class="sheet-wrap" id="recipe-sheet"><div class="sheet" role="dialog" aria-label="Recipe">
   <div class="grab"></div>
   <div class="sheet-h"><h2 id="rv-title">Recipe</h2><button class="btn plain" data-close type="button">Done</button></div>
@@ -793,7 +811,7 @@ select.loc{width:auto;min-height:34px;padding:4px 30px 4px 12px;font-size:14px;f
   <div class="sheet-h"><h2>Buy less</h2><button class="btn plain" data-close type="button">Done</button></div>
   <div id="left-wrap" hidden>
     <div class="gt" style="margin-top:4px">You'll have these left over</div>
-    <div class="small" style="margin:0 4px 10px">Shops sell in packs, so this week's shop leaves some spare. These saved recipes would use it up instead of it going to waste.</div>
+    <div class="small" style="margin:0 4px 10px">Shops sell in packs, so this week's shop leaves some spare. Swap it into a planned meal that uses something similar, or add a saved recipe that would use it up.</div>
     <div id="left-list"></div>
   </div>
   <div class="gt" id="make-title">Recipes that need little or no extra shopping</div>
@@ -1988,16 +2006,25 @@ function leftovers(s){
     }
     return list;
   };
+  /* planned meals that use a same-kind food (chicken thigh when it's chicken breast going spare): the spare would do instead */
+  const altsOf = key => {
+    const g = swapGroupOf(key), list = [];
+    if(g) for(const r of s.recipes||[]) for(const it of (r.items||[])){
+      const grams = (it.gramsPerServing||0) * recipePortions(r);
+      if(it.key !== key && g.keys.includes(it.key) && grams >= 10) list.push({rid: r.id, name: r.name, key: it.key, grams});
+    }
+    return list;
+  };
   for(const r of shopPacks(s)){
     if(family(r.key) || !r.pack) continue;
-    if(r.spare >= Math.max(30, 0.15 * r.pack)){ seen.add(r.key); out.push({key: r.key, spare: Math.round(r.spare), from: "pack", pack: r.pack, packs: r.packs, packKnown: r.packKnown, need: r.buy, uses: usesOf(r.key)}); }
+    if(r.spare >= Math.max(30, 0.15 * r.pack)){ seen.add(r.key); out.push({key: r.key, spare: Math.round(r.spare), from: "pack", pack: r.pack, packs: r.packs, packKnown: r.packKnown, need: r.buy, uses: usesOf(r.key), alts: altsOf(r.key)}); }
   }
   for(const [k,c] of Object.entries(cup)){
     if(seen.has(k) || family(k) || (s.bought||{})[k] === undefined && !(+c.g > 0)) continue;
     const after = (+c.g||0) - (need[k]||0);
-    if(after >= 50 && placeFor(s, k) === "fridge") out.push({key: k, spare: Math.round(after), have: +c.g||0, from: "stock", uses: usesOf(k)});
+    if(after >= 50 && placeFor(s, k) === "fridge") out.push({key: k, spare: Math.round(after), have: +c.g||0, from: "stock", uses: usesOf(k), alts: altsOf(k)});
   }
-  return out.sort((a,b)=> (b.uses.length > 0) - (a.uses.length > 0) || b.spare - a.spare);
+  return out.sort((a,b)=> (b.alts.length > 0) - (a.alts.length > 0) || (b.uses.length > 0) - (a.uses.length > 0) || b.spare - a.spare);
 }
 
 /* ---------- what can I cook? ----------
@@ -2780,8 +2807,9 @@ function renderToday(){
     let eff = "";
     if(t.kcal && !done){ const after = t.kcal - net - k; eff = after >= 0 ? ` · would leave ${fmt(after)} kcal` : ` · would put ${pid === myId() ? "you" : "them"} ${fmt(-after)} kcal over`; }
     return `<div class="li"><div class="grow"><b>${esc(r.name)}</b><span class="sub">${fmt(k)} kcal a portion${esc(eff)}</span></div>
-      ${r.bid && state.book.some(x=>x.id === r.bid && !x.manual) ? `<button class="btn sm gray" data-rview="${esc(r.bid)}" data-rcook="${Math.round(recipePortions(r))}">Recipe</button>` : ""}
-      ${done ? `<span class="pill ok">Logged</span>` : `<button class="btn sm" data-logmeal="${esc(r.id)}">Log it</button>`}</div>`;
+      ${r.bid && state.book.some(x=>x.id === r.bid && !x.manual && (x.steps||[]).length) ? `<button class="btn sm" data-cook="${esc(r.bid)}" data-rcook="${Math.round(recipePortions(r))}">Cook</button>`
+        : r.bid && state.book.some(x=>x.id === r.bid && !x.manual) ? `<button class="btn sm gray" data-rview="${esc(r.bid)}" data-rcook="${Math.round(recipePortions(r))}">Recipe</button>` : ""}
+      ${done ? `<span class="pill ok">Logged</span>` : `<button class="btn sm gray" data-logmeal="${esc(r.id)}">Log it</button>`}</div>`;
   }).join("");
   const list = $("kcal-list");
   if(!log.length){ list.innerHTML = `<div class="empty">Nothing logged ${day === today ? "today" : "for this day"} yet.</div>`; return; }
@@ -2794,6 +2822,8 @@ function stampFor(day){ return day === dayKey() ? Date.now() : dateOfKey(day).ge
 $("day-prev").onclick = ()=>{ const d = dateOfKey(curDay()); d.setDate(d.getDate()-1); viewDay = dayKey(d); renderToday(); };
 $("day-next").onclick = ()=>{ const d = dateOfKey(curDay()); d.setDate(d.getDate()+1); const k = dayKey(d); viewDay = k >= dayKey() ? null : k; renderToday(); };
 $("plan-today").addEventListener("click", e=>{
+  const ck = e.target.closest("[data-cook]");
+  if(ck){ openCook(ck.dataset.cook, +ck.dataset.rcook); return; }
   const rv = e.target.closest("[data-rview]");
   if(rv){ openRecipe(rv.dataset.rview, +rv.dataset.rcook); return; }
   const b = e.target.closest("[data-logmeal]");
@@ -3108,6 +3138,82 @@ function renderRecipe(){
   $("rv-steps").innerHTML = steps.length ? steps.map((t,i)=>`<div class="step" data-step="${i}"><i>${i+1}</i><div>${esc(t)}</div></div>`).join("") + `<div class="foot">Tap a step to tick it off as you cook.${Math.abs(f - 1) > 0.01 ? " Amounts written inside the steps are for the original " + serves + " portions." : ""}</div>`
     : `<div class="list"><div class="empty">This recipe was saved without its method.${host ? " Scan its link again to pick it up, or open the original page." : ""}</div></div>`;
 }
+/* ---------- cook mode: one step at a time, with the phone reading it out ---------- */
+let ckId = null, ckAt = 0, ckCook = 1, ckTalk = false, ckLock = null;
+function ckPages(){
+  const b = state.book.find(x=>x.id === ckId);
+  if(!b) return [];
+  const f = ckCook / Math.max(1, b.servings||1);
+  const ings = (b.items||[]).map(i=>{ const g = (i.grams||0) * f; return {amt: fmtG(g >= 10 ? Math.round(g) : g), name: titleize(i.key||i.name)}; });
+  const pages = [{head: "Get everything out", ings, say: "Get everything out. " + ings.map(i=>i.amt + " of " + i.name).join(". ") + "."}];
+  (Array.isArray(b.steps) ? b.steps : []).forEach((t,i,all)=>pages.push({head: `Step ${i+1} of ${all.length}`, text: t, say: `Step ${i+1}. ${t}`}));
+  return pages;
+}
+function ckShow(){
+  const b = state.book.find(x=>x.id === ckId), pages = ckPages();
+  if(!b || !pages.length){ closeSheet("cook-sheet"); return; }
+  ckAt = Math.max(0, Math.min(pages.length - 1, ckAt));
+  const pg = pages[ckAt], f = ckCook / Math.max(1, b.servings||1);
+  $("ck-title").textContent = b.name;
+  $("ck-progress").textContent = `${ckCook} portion${ckCook===1?"":"s"}` + (Math.abs(f - 1) > 0.01 && ckAt > 0 ? ` · amounts written in the steps are for the original ${b.servings}` : "");
+  $("ck-bar").style.width = Math.round(100 * ckAt / Math.max(1, pages.length - 1)) + "%";
+  $("ck-body").innerHTML = pg.ings
+    ? `<div class="gt" style="margin-top:0">${esc(pg.head)}</div><div class="list">${pg.ings.map(i=>`<div class="li"><span class="amt">${esc(i.amt)}</span><div class="grow"><b style="font-weight:500">${esc(i.name)}</b></div></div>`).join("") || `<div class="empty">No ingredients saved.</div>`}</div>`
+    : `<div class="ck-step"><span class="n">${esc(pg.head)}</span>${esc(pg.text)}</div>`;
+  $("ck-prev").style.visibility = ckAt > 0 ? "" : "hidden";
+  $("ck-next").textContent = ckAt === pages.length - 1 ? "Finish" : ckAt === 0 ? "Start cooking" : "Next";
+  const sheet = $("cook-sheet").querySelector(".sheet"); if(sheet) sheet.scrollTop = 0;
+  if(ckTalk) ckSpeak(pg.say);
+}
+/* the phone's own speech voice (British English where there is one), a sentence at a time so long steps aren't cut off */
+function ckVoice(){
+  const vs = (window.speechSynthesis && speechSynthesis.getVoices()) || [];
+  return vs.find(v=>/en[-_]GB/i.test(v.lang) && /siri/i.test(v.name)) || vs.find(v=>/en[-_]GB/i.test(v.lang) && v.localService) || vs.find(v=>/en[-_]GB/i.test(v.lang)) || vs.find(v=>/^en/i.test(v.lang)) || null;
+}
+function ckSpeak(text){
+  if(!window.speechSynthesis) return;
+  speechSynthesis.cancel();
+  const v = ckVoice(), parts = String(text).match(/[^.!?;]+[.!?;]*/g) || [String(text)];
+  parts.map(x=>x.trim()).filter(Boolean).forEach((part, i, all)=>{
+    const u = new SpeechSynthesisUtterance(part);
+    if(v){ u.voice = v; u.lang = v.lang; } else u.lang = "en-GB";
+    u.rate = 0.95;
+    speechSynthesis.speak(u);
+  });
+}
+function ckTalkSet(on){
+  ckTalk = !!on;
+  $("ck-say").textContent = ckTalk ? "⏹ Stop reading" : "🔊 Read it out";
+  $("ck-say").className = "btn block" + (ckTalk ? "" : " gray");
+  $("ck-say").setAttribute("aria-pressed", String(ckTalk));
+  if(!ckTalk && window.speechSynthesis) speechSynthesis.cancel();
+}
+async function openCook(id, cook){
+  const b = state.book.find(x=>x.id === id);
+  if(!b) return;
+  ckId = id; ckAt = 0; ckCook = cook > 0 ? cook : Math.max(1, b.servings||1);
+  ckTalkSet(false);
+  ckShow();
+  openSheet("cook-sheet");
+  try{ if(navigator.wakeLock && !ckLock){ ckLock = await navigator.wakeLock.request("screen"); ckLock.addEventListener("release", ()=>{ ckLock = null; }); } }catch(e){}
+  $("ck-note").textContent = (ckLock ? "The screen stays on while you cook. " : "") + (window.speechSynthesis ? "Read it out uses your phone's own voice, and carries on reading each step as you move through them." : "This browser can't read aloud.");
+  $("ck-say").hidden = !window.speechSynthesis;
+}
+$("ck-prev").onclick = ()=>{ ckAt--; ckShow(); };
+$("ck-next").onclick = ()=>{
+  if(ckAt >= ckPages().length - 1){ closeSheet("cook-sheet"); toast("All done", "Enjoy it. Tap Log it on Today to count your portion.", "🍽️"); return; }
+  ckAt++; ckShow();
+};
+$("ck-say").onclick = ()=>{
+  if(!window.speechSynthesis){ toast("Not available here", "This browser can't read aloud.", "ℹ️"); return; }
+  ckTalkSet(!ckTalk);
+  if(ckTalk){ const pg = ckPages()[ckAt]; if(pg) ckSpeak(pg.say); }
+};
+/* the screen lock is dropped whenever the app goes to the background: take it again on return */
+document.addEventListener("visibilitychange", async ()=>{
+  if(document.visibilityState === "visible" && $("cook-sheet").classList.contains("open") && navigator.wakeLock && !ckLock){ try{ ckLock = await navigator.wakeLock.request("screen"); ckLock.addEventListener("release", ()=>{ ckLock = null; }); }catch(e){} }
+});
+sheetClose["cook-sheet"] = ()=>{ ckTalkSet(false); if(ckLock){ try{ ckLock.release(); }catch(e){} ckLock = null; } };
 function openRecipe(id, cook){
   const b = state.book.find(x=>x.id === id);
   if(!b) return;
@@ -3555,8 +3661,12 @@ function renderLeft(){
     const how = x.from === "pack" ? `${x.packs} × ${fmtG(x.pack)} ${x.packKnown ? "pack" : "pack (typical size)"} for the ${fmtG(x.need)} you need` : `your stock list says there's ${fmtG(x.have)} in the fridge, and the meals only use ${fmtG(x.have - x.spare)}`;
     const fix = x.from === "stock" ? `<div class="row" style="margin-top:8px"><button class="btn sm gray" data-leftnone="${esc(x.key)}">I don't have this</button></div>` : "";
     const uses = x.uses.length ? x.uses.slice(0, 4).map(r=>`<div class="row" style="flex-wrap:nowrap;margin-top:8px"><div class="grow small" style="color:var(--ink);font-size:15px">${esc(r.name)} <span class="small">uses ${fmtG(r.grams)}${r.as !== x.key ? " of " + esc(titleize(r.as)) + " — yours would do" : ""}</span></div><button class="btn sm" data-makeadd="${esc(r.id)}" data-useas="${esc(x.key)}" data-usefor="${esc(r.as)}">Add</button></div>`).join("")
-      : `<div class="small" style="margin-top:6px">None of your saved recipes use this yet.</div>`;
-    return `<div class="card" style="margin-bottom:12px"><div class="row" style="flex-wrap:nowrap;align-items:flex-start"><div class="grow"><b style="font-size:17px">${esc(titleize(x.key))}</b><div class="small" style="margin-top:2px">${esc(how)}</div></div><span class="pill need">${fmtG(x.spare)} spare</span></div>${uses}${fix}</div>`;
+      : x.alts.length ? "" : `<div class="small" style="margin-top:6px">None of your saved recipes use this yet.</div>`;
+    const alts = x.alts.slice(0, 4).map(a=>{
+      const use = Math.min(x.spare, a.grams);
+      return `<div class="row" style="flex-wrap:nowrap;margin-top:8px"><div class="grow small" style="color:var(--ink);font-size:15px">${esc(a.name)} <span class="small">uses ${fmtG(a.grams)} of ${esc(titleize(a.key))} — swap ${use >= a.grams - 0.5 ? "it" : fmtG(use) + " of it"} for your ${esc(titleize(x.key))} and buy less</span></div><button class="btn sm" data-leftswap="${esc(a.rid)}" data-from="${esc(a.key)}" data-to="${esc(x.key)}" data-g="${Math.round(use*10)/10}">Swap</button></div>`;
+    }).join("");
+    return `<div class="card" style="margin-bottom:12px"><div class="row" style="flex-wrap:nowrap;align-items:flex-start"><div class="grow"><b style="font-size:17px">${esc(titleize(x.key))}</b><div class="small" style="margin-top:2px">${esc(how)}</div></div><span class="pill need">${fmtG(x.spare)} spare</span></div>${alts}${uses}${fix}</div>`;
   }).join("");
 }
 function renderMake(){
@@ -3719,6 +3829,25 @@ $("find-list").addEventListener("click", e=>{
 });
 ["make-open","make-open2"].forEach(id=>{ $(id).onclick = ()=>{ renderMake(); renderWebLinks(); $("web-list").innerHTML = ""; openSheet("make-sheet"); }; });
 $("make-sheet").addEventListener("click", e=>{
+  const sw = e.target.closest("[data-leftswap]");
+  if(sw){
+    /* use the spare in a planned meal in place of its same-kind ingredient — all of it, or as much as there is spare */
+    const r = state.recipes.find(x=>x.id === sw.dataset.leftswap), from = sw.dataset.from, to = sw.dataset.to;
+    const it = r && (r.items||[]).find(i=>i.key === from);
+    if(!it) return;
+    const n = recipePortions(r) || 1, total = (it.gramsPerServing||0) * n, use = Math.min(+sw.dataset.g || total, total);
+    markUndo();
+    if(use >= total - 0.5){ it.key = to; it.name = to; }
+    else {
+      it.gramsPerServing = (total - use) / n;
+      const mine = r.items.find(i=>i.key === to);
+      if(mine) mine.gramsPerServing = (mine.gramsPerServing||0) + use / n; else r.items.push({key: to, name: to, gramsPerServing: use / n});
+    }
+    logAct(`swapped ${fmtG(use)} of ${titleize(from)} for ${titleize(to)} in ${r.name}`);
+    save(); renderWeek(); renderShop(); renderToday(); renderPlan(); renderMake(); renderWebLinks();
+    offerUndo("Swapped", `${r.name} now uses ${fmtG(use)} of your ${titleize(to)}. The shopping list and calories are updated; the saved recipe is untouched.`, "🔁");
+    return;
+  }
   const none = e.target.closest("[data-leftnone]");
   if(none){
     /* the stock list was wrong: take out what the meals don't need, so nothing is left "spare" */

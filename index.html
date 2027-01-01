@@ -787,6 +787,9 @@ select.loc{width:auto;min-height:34px;padding:4px 30px 4px 12px;font-size:14px;f
     <button class="btn" id="ck-next" type="button" style="flex:1;min-height:52px">Next</button>
   </div>
   <button class="btn gray block" id="ck-say" type="button" style="margin-top:10px;min-height:48px" aria-pressed="false">🔊 Read it out</button>
+  <div class="row" id="ck-voice-wrap" style="margin-top:10px;flex-wrap:nowrap"><span class="small" style="flex:none">Voice</span>
+    <select id="ck-voice" aria-label="Voice used to read the steps out" style="min-height:38px"></select></div>
+  <div class="small" id="ck-vstat" style="margin:6px 4px 0" hidden></div>
   <div class="foot" id="ck-note">The screen stays on while you cook. Read it out uses your phone's own voice, and carries on reading each step as you move through them.</div>
 </div></div>
 
@@ -811,7 +814,7 @@ select.loc{width:auto;min-height:34px;padding:4px 30px 4px 12px;font-size:14px;f
   <div class="sheet-h"><h2>Buy less</h2><button class="btn plain" data-close type="button">Done</button></div>
   <div id="left-wrap" hidden>
     <div class="gt" style="margin-top:4px">You'll have these left over</div>
-    <div class="small" style="margin:0 4px 10px">Shops sell in packs, so this week's shop leaves some spare. Swap it into a planned meal that uses something similar, or add a saved recipe that would use it up.</div>
+    <div class="small" style="margin:0 4px 10px">Shops sell in packs, so this week's shop leaves some spare. These saved recipes would use it up instead of it going to waste.</div>
     <div id="left-list"></div>
   </div>
   <div class="gt" id="make-title">Recipes that need little or no extra shopping</div>
@@ -1931,6 +1934,14 @@ const SWAP_GROUPS = [
   ["tuna", ["tuna (canned)","tuna steaks"]]
 ].map(([label, keys])=>({label, keys: keys.filter(k=>DB[k])})).filter(g=>g.keys.length > 1);
 function swapGroupOf(key){ return SWAP_GROUPS.find(g=>g.keys.includes(key)) || null; }
+/* how to name a food when any of its kind would do: "Chicken Breast or Thigh", "Cod (or another white fish)" */
+function orAlts(key){
+  const g = swapGroupOf(key), name = titleize(key);
+  if(!g) return name;
+  if(g.keys.length > 2) return `${name} (or another ${g.label})`;
+  const other = titleize(g.keys.find(k=>k !== key)), a = name.split(" "), b = other.split(" ");
+  return a.length > 1 && b.length > 1 && a[0] === b[0] ? `${name} or ${b.slice(1).join(" ")}` : `${name} or ${other}`;
+}
 /* places where this week uses two of a kind, or uses one while a different one is already in stock */
 function weekSwaps(s){
   const need = weekNeeds(s.recipes), cup = s.cupboard||{}, out = [];
@@ -2006,25 +2017,16 @@ function leftovers(s){
     }
     return list;
   };
-  /* planned meals that use a same-kind food (chicken thigh when it's chicken breast going spare): the spare would do instead */
-  const altsOf = key => {
-    const g = swapGroupOf(key), list = [];
-    if(g) for(const r of s.recipes||[]) for(const it of (r.items||[])){
-      const grams = (it.gramsPerServing||0) * recipePortions(r);
-      if(it.key !== key && g.keys.includes(it.key) && grams >= 10) list.push({rid: r.id, name: r.name, key: it.key, grams});
-    }
-    return list;
-  };
   for(const r of shopPacks(s)){
     if(family(r.key) || !r.pack) continue;
-    if(r.spare >= Math.max(30, 0.15 * r.pack)){ seen.add(r.key); out.push({key: r.key, spare: Math.round(r.spare), from: "pack", pack: r.pack, packs: r.packs, packKnown: r.packKnown, need: r.buy, uses: usesOf(r.key), alts: altsOf(r.key)}); }
+    if(r.spare >= Math.max(30, 0.15 * r.pack)){ seen.add(r.key); out.push({key: r.key, spare: Math.round(r.spare), from: "pack", pack: r.pack, packs: r.packs, packKnown: r.packKnown, need: r.buy, uses: usesOf(r.key)}); }
   }
   for(const [k,c] of Object.entries(cup)){
     if(seen.has(k) || family(k) || (s.bought||{})[k] === undefined && !(+c.g > 0)) continue;
     const after = (+c.g||0) - (need[k]||0);
-    if(after >= 50 && placeFor(s, k) === "fridge") out.push({key: k, spare: Math.round(after), have: +c.g||0, from: "stock", uses: usesOf(k), alts: altsOf(k)});
+    if(after >= 50 && placeFor(s, k) === "fridge") out.push({key: k, spare: Math.round(after), have: +c.g||0, from: "stock", uses: usesOf(k)});
   }
-  return out.sort((a,b)=> (b.alts.length > 0) - (a.alts.length > 0) || (b.uses.length > 0) - (a.uses.length > 0) || b.spare - a.spare);
+  return out.sort((a,b)=> (b.uses.length > 0) - (a.uses.length > 0) || b.spare - a.spare);
 }
 
 /* ---------- what can I cook? ----------
@@ -3170,43 +3172,242 @@ function ckVoice(){
   const vs = (window.speechSynthesis && speechSynthesis.getVoices()) || [];
   return vs.find(v=>/en[-_]GB/i.test(v.lang) && /siri/i.test(v.name)) || vs.find(v=>/en[-_]GB/i.test(v.lang) && v.localService) || vs.find(v=>/en[-_]GB/i.test(v.lang)) || vs.find(v=>/^en/i.test(v.lang)) || null;
 }
-function ckSpeak(text){
+/* things a voice trips over: "200g", "1 tbsp", "180C/160C fan", "½" */
+function sayable(t){
+  return String(t).replace(/(\d)\s*°?\s*C\b/g,"$1 degrees").replace(/(\d)\s*°\s*F\b/g,"$1 degrees Fahrenheit").replace(/°/g," degrees")
+    .replace(/(\d)\s*kg\b/gi,"$1 kilos").replace(/(\d)\s*g\b/g,"$1 grams").replace(/(\d)\s*ml\b/gi,"$1 millilitres").replace(/(\d)\s*l\b/g,"$1 litres").replace(/(\d)\s*cm\b/gi,"$1 centimetres").replace(/(\d)\s*mm\b/gi,"$1 millimetres")
+    .replace(/\btbsps?\b\.?/gi,"tablespoons").replace(/\btsps?\b\.?/gi,"teaspoons").replace(/\bmins?\b\.?/gi,"minutes").replace(/\bhrs?\b\.?/gi,"hours").replace(/\bapprox\b\.?/gi,"about")
+    .replace(/(\d)\s*½/g,"$1 and a half").replace(/½/g,"half a").replace(/(\d)\s*¼/g,"$1 and a quarter").replace(/¼/g,"a quarter of a").replace(/(\d)\s*¾/g,"$1 and three quarters").replace(/¾/g,"three quarters of a")
+    .replace(/(\d)\s*[-–]\s*(\d)/g,"$1 to $2").replace(/\s*\/\s*/g," or ").replace(/&/g," and ").replace(/\s+/g," ").trim();
+}
+function ckSystemSpeak(parts){
   if(!window.speechSynthesis) return;
   speechSynthesis.cancel();
-  const v = ckVoice(), parts = String(text).match(/[^.!?;]+[.!?;]*/g) || [String(text)];
-  parts.map(x=>x.trim()).filter(Boolean).forEach((part, i, all)=>{
+  const v = ckVoice();
+  parts.forEach(part=>{
     const u = new SpeechSynthesisUtterance(part);
     if(v){ u.voice = v; u.lang = v.lang; } else u.lang = "en-GB";
     u.rate = 0.95;
     speechSynthesis.speak(u);
   });
 }
+function ckSpeak(text){
+  const parts = (sayable(text).match(/[^.!?;]+[.!?;]*/g) || [sayable(text)]).map(x=>x.trim()).filter(x=>/[a-z0-9]/i.test(x));
+  nvStop();
+  if(nvWanted() && nv.ready === nvWanted()) nvSpeak(parts);
+  else { if(nvWanted() && !nv.failed) nvLoad(nvWanted()); ckSystemSpeak(parts); }     // the phone's voice covers until the natural one is ready
+}
+
+/* ---------- natural voice ----------
+   Piper, an open-source neural voice, running on the phone itself in the background (no account, nothing sent anywhere).
+   The voice file is fetched once and kept on the device. If anything about it fails, reading falls back to the phone's own voice. */
+const NV_BASE = Object.assign({
+  ort: "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/",
+  phon: "https://cdn.jsdelivr.net/npm/@diffusionstudio/piper-wasm@1.0.0/build/piper_phonemize",
+  voices: "https://huggingface.co/rhasspy/piper-voices/resolve/main/"
+}, LS.get("mealprep-voice-base", null) || {});
+const NV_VOICES = [
+  ["alan",  "Alan — natural, British male",   "en/en_GB/alan/medium/en_GB-alan-medium.onnx"],
+  ["cori",  "Cori — natural, British female", "en/en_GB/cori/medium/en_GB-cori-medium.onnx"],
+  ["jenny", "Jenny — natural, female",        "en/en_GB/jenny_dioco/medium/en_GB-jenny_dioco-medium.onnx"],
+  ["north", "Northern English — natural, male", "en/en_GB/northern_english_male/medium/en_GB-northern_english_male-medium.onnx"]
+];
+const nv = {worker: null, ready: null, loading: null, failed: false, seq: 0, wait: {}, cache: new Map(), audio: null, run: 0};
+function nvWanted(){ const v = LS.get("mealprep-voice", "phone"); return NV_VOICES.some(x=>x[0] === v) && typeof Worker === "function" && window.indexedDB ? v : null; }
+function nvStat(t){ const el = $("ck-vstat"); el.hidden = !t; el.textContent = t || ""; }
+/* big files are kept in the device's own database so they're only ever downloaded once */
+function nvDB(){ return new Promise((res, rej)=>{ const r = indexedDB.open("mealprep-voice", 1); r.onupgradeneeded = ()=>r.result.createObjectStore("files"); r.onsuccess = ()=>res(r.result); r.onerror = ()=>rej(r.error); }); }
+async function nvGet(key){ try{ const db = await nvDB(); return await new Promise(res=>{ const q = db.transaction("files").objectStore("files").get(key); q.onsuccess = ()=>res(q.result || null); q.onerror = ()=>res(null); }); }catch(e){ return null; } }
+async function nvPut(key, buf){ try{ const db = await nvDB(); await new Promise(res=>{ const tx = db.transaction("files", "readwrite"); tx.objectStore("files").put(buf, key); tx.oncomplete = res; tx.onerror = res; tx.onabort = res; }); }catch(e){} }
+async function nvFile(url, onBytes){
+  const hit = await nvGet(url);
+  if(hit) return hit;
+  const r = await fetch(url);
+  if(!r.ok) throw new Error("download failed (" + r.status + ")");
+  const rd = r.body && r.body.getReader ? r.body.getReader() : null;
+  let buf;
+  if(rd){
+    const chunks = []; let n = 0;
+    for(;;){ const {done, value} = await rd.read(); if(done) break; chunks.push(value); n += value.length; if(onBytes) onBytes(value.length); }
+    const all = new Uint8Array(n); let o = 0; for(const c of chunks){ all.set(c, o); o += c.length; }
+    buf = all.buffer;
+  } else buf = await r.arrayBuffer();
+  await nvPut(url, buf);
+  return buf;
+}
+const NV_WORKER = `
+let sess, cfg, wasmUrl, dataUrl;
+function wav(pcm, rate){
+  const v = new DataView(new ArrayBuffer(44 + pcm.length * 2)), w = (o, t)=>{ for(let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  w(0, "RIFF"); v.setUint32(4, 36 + pcm.length * 2, true); w(8, "WAVEfmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, "data"); v.setUint32(40, pcm.length * 2, true);
+  for(let i = 0; i < pcm.length; i++){ const x = Math.max(-1, Math.min(1, pcm[i])); v.setInt16(44 + i * 2, x * 32767 | 0, true); }
+  return v.buffer;
+}
+let chain = Promise.resolve();
+self.onmessage = e => { chain = chain.then(()=>handle(e.data)).catch(()=>{}); };
+async function handle(d){
+  try{
+    if(d.type === "init"){
+      importScripts(d.ort + "ort.min.js", d.phon + ".js");
+      ort.env.wasm.numThreads = 1; ort.env.wasm.wasmPaths = d.ort;
+      cfg = d.cfg;
+      wasmUrl = URL.createObjectURL(new Blob([d.wasm], {type: "application/wasm"}));
+      dataUrl = URL.createObjectURL(new Blob([d.data]));
+      sess = await ort.InferenceSession.create(new Uint8Array(d.model), {executionProviders: ["wasm"]});
+      postMessage({type: "ready"});
+      return;
+    }
+    const ids = await new Promise((res, rej)=>{
+      const t = setTimeout(()=>rej(new Error("took too long to read the text")), 30000);
+      createPiperPhonemize({
+        print: l=>{ try{ const j = JSON.parse(l); if(j && j.phoneme_ids){ clearTimeout(t); res(j.phoneme_ids); } }catch(x){} },
+        printErr: ()=>{},
+        locateFile: f=>f.endsWith(".wasm") ? wasmUrl : f.endsWith(".data") ? dataUrl : f
+      }).then(m=>m.callMain(["-l", cfg.espeak.voice, "--input", JSON.stringify([{text: d.text}]), "--espeak_data", "/espeak-ng-data"])).catch(rej);
+    });
+    const inf = cfg.inference || {}, feeds = {
+      input: new ort.Tensor("int64", BigInt64Array.from(ids.map(x=>BigInt(x))), [1, ids.length]),
+      input_lengths: new ort.Tensor("int64", BigInt64Array.from([BigInt(ids.length)]), [1]),
+      scales: new ort.Tensor("float32", Float32Array.from([inf.noise_scale ?? 0.667, inf.length_scale ?? 1, inf.noise_w ?? 0.8]), [3])
+    };
+    if(cfg.speaker_id_map && Object.keys(cfg.speaker_id_map).length) feeds.sid = new ort.Tensor("int64", BigInt64Array.from([0n]), [1]);
+    const out = await sess.run(feeds), buf = wav(out.output.data, (cfg.audio && cfg.audio.sample_rate) || 22050);
+    postMessage({type: "said", id: d.id, wav: buf}, [buf]);
+  }catch(err){ postMessage({type: "error", id: d.id, message: String(err && err.message || err)}); }
+}`;
+function nvFail(why){
+  nv.failed = true; nv.ready = null; nv.loading = null;
+  if(nv.worker){ try{ nv.worker.terminate(); }catch(e){} nv.worker = null; }
+  for(const k of Object.keys(nv.wait)){ nv.wait[k].rej(new Error(why)); delete nv.wait[k]; }
+  nvStat("The natural voice couldn't run on this device (" + why + "), so the phone's own voice is being used.");
+}
+/* fetch (first time only) and start a voice; resolves true when it can speak */
+function nvLoad(id){
+  if(nv.ready === id) return Promise.resolve(true);
+  if(nv.loading && nv.loadingId === id) return nv.loading;
+  const voice = NV_VOICES.find(x=>x[0] === id);
+  if(!voice) return Promise.resolve(false);
+  if(nv.worker){ try{ nv.worker.terminate(); }catch(e){} nv.worker = null; }
+  nv.ready = null; nv.failed = false; nv.cache.clear(); nv.loadingId = id;
+  let got = 0;
+  const tick = n=>{ got += n; nvStat(`Getting the voice — ${Math.round(got/1048576)} MB so far (about 85 MB, first time only). Using the phone's voice until it's ready.`); };
+  nvStat("Getting the voice ready…");
+  return (nv.loading = (async ()=>{
+    try{
+      const url = NV_BASE.voices + voice[2];
+      const [cfgBuf, model, wasm, data] = await Promise.all([nvFile(url + ".json"), nvFile(url, tick), nvFile(NV_BASE.phon + ".wasm", tick), nvFile(NV_BASE.phon + ".data", tick)]);
+      const cfg = JSON.parse(new TextDecoder().decode(cfgBuf));
+      nvStat("Starting the voice…");
+      const w = nv.worker = new Worker(URL.createObjectURL(new Blob([NV_WORKER], {type: "text/javascript"})));
+      await new Promise((res, rej)=>{
+        const t = setTimeout(()=>rej(new Error("it took too long to start")), 60000);
+        w.onerror = e=>{ clearTimeout(t); rej(new Error(e.message || "it stopped unexpectedly")); };
+        w.onmessage = e=>{
+          const d = e.data;
+          if(d.type === "ready"){ clearTimeout(t); res(); }
+          else if(d.type === "error" && d.id == null){ clearTimeout(t); rej(new Error(d.message)); }
+          else if(nv.wait[d.id]){ const p = nv.wait[d.id]; delete nv.wait[d.id]; clearTimeout(p.t); d.type === "said" ? p.res(URL.createObjectURL(new Blob([d.wav], {type: "audio/wav"}))) : p.rej(new Error(d.message)); }
+        };
+        /* copies are sent so the originals stay usable; the worker holds the only long-lived ones */
+        w.postMessage({type: "init", ort: NV_BASE.ort, phon: NV_BASE.phon, cfg, model, wasm, data});
+      });
+      if(nv.worker !== w) return false;
+      w.onerror = e=>nvFail(e.message || "it stopped unexpectedly");
+      nv.ready = id; nv.loading = null; nvStat("");
+      return true;
+    }catch(e){ if(nv.loadingId === id) nvFail(String(e && e.message || e)); return false; }
+  })());
+}
+/* one sentence -> a playable sound (remembered, so going back a step is instant) */
+function nvSay(text){
+  if(nv.cache.has(text)) return nv.cache.get(text);
+  const p = new Promise((res, rej)=>{
+    const id = ++nv.seq;
+    nv.wait[id] = {res, rej, t: setTimeout(()=>{ if(nv.wait[id]){ delete nv.wait[id]; rej(new Error("it took too long")); } }, 90000)};
+    nv.worker.postMessage({type: "say", id, text});
+  });
+  nv.cache.set(text, p);
+  p.catch(()=>nv.cache.delete(text));
+  return p;
+}
+function nvStop(){ nv.run++; if(nv.audio){ try{ nv.audio.pause(); }catch(e){} } }
+/* iPhones only let a sound start from a tap: starting a silent one during the tap lets the real one follow a moment later */
+const NV_SILENCE = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=";
+function nvUnlock(){
+  if(!nvWanted()) return;
+  if(!nv.audio){ nv.audio = new Audio(); nv.audio.preload = "auto"; }
+  try{ nv.audio.src = NV_SILENCE; const p = nv.audio.play(); if(p && p.catch) p.catch(()=>{}); }catch(e){}
+}
+async function nvSpeak(parts){
+  const run = ++nv.run;
+  if(window.speechSynthesis) speechSynthesis.cancel();
+  if(!nv.audio){ nv.audio = new Audio(); nv.audio.preload = "auto"; }
+  try{
+    const sounds = parts.map(nvSay);                                 // all queued at once, so the next is being made while one plays
+    sounds.forEach(p=>p.catch(()=>{}));
+    /* and the step after this one, so Next doesn't have to wait */
+    const nextPg = ckPages()[ckAt + 1];
+    if(nextPg) (sayable(nextPg.say).match(/[^.!?;]+[.!?;]*/g) || []).map(x=>x.trim()).filter(x=>/[a-z0-9]/i.test(x)).forEach(x=>nvSay(x).catch(()=>{}));
+    for(const snd of sounds){
+      const url = await snd;
+      if(run !== nv.run) return;
+      await new Promise((res, rej)=>{
+        nv.audio.onended = res; nv.audio.onerror = ()=>rej(new Error("the sound wouldn't play"));
+        nv.audio.src = url;
+        const p = nv.audio.play(); if(p && p.catch) p.catch(rej);
+      });
+      if(run !== nv.run) return;
+    }
+  }catch(e){
+    if(run !== nv.run) return;
+    nvFail(String(e && e.message || e));
+    ckSystemSpeak(parts);
+  }
+}
+function nvPicker(){
+  const want = LS.get("mealprep-voice", "phone");
+  $("ck-voice").innerHTML = `<option value="phone">Phone's own voice</option>` + NV_VOICES.map(v=>`<option value="${v[0]}"${v[0] === want ? " selected" : ""}>${esc(v[1])}</option>`).join("");
+  $("ck-voice-wrap").hidden = !(typeof Worker === "function" && window.indexedDB);
+}
 function ckTalkSet(on){
   ckTalk = !!on;
   $("ck-say").textContent = ckTalk ? "⏹ Stop reading" : "🔊 Read it out";
   $("ck-say").className = "btn block" + (ckTalk ? "" : " gray");
   $("ck-say").setAttribute("aria-pressed", String(ckTalk));
-  if(!ckTalk && window.speechSynthesis) speechSynthesis.cancel();
+  if(!ckTalk){ if(window.speechSynthesis) speechSynthesis.cancel(); nvStop(); }
 }
 async function openCook(id, cook){
   const b = state.book.find(x=>x.id === id);
   if(!b) return;
   ckId = id; ckAt = 0; ckCook = cook > 0 ? cook : Math.max(1, b.servings||1);
   ckTalkSet(false);
+  nvPicker(); nvStat("");
   ckShow();
   openSheet("cook-sheet");
   try{ if(navigator.wakeLock && !ckLock){ ckLock = await navigator.wakeLock.request("screen"); ckLock.addEventListener("release", ()=>{ ckLock = null; }); } }catch(e){}
-  $("ck-note").textContent = (ckLock ? "The screen stays on while you cook. " : "") + (window.speechSynthesis ? "Read it out uses your phone's own voice, and carries on reading each step as you move through them." : "This browser can't read aloud.");
-  $("ck-say").hidden = !window.speechSynthesis;
+  $("ck-note").textContent = (ckLock ? "The screen stays on while you cook. " : "") + "Read it out carries on reading each step as you move through them. The natural voices run on the phone itself: the voice is downloaded once (about 85 MB, best on Wi-Fi) and kept on this device.";
+  $("ck-say").hidden = !window.speechSynthesis && !nvWanted();
 }
-$("ck-prev").onclick = ()=>{ ckAt--; ckShow(); };
+$("ck-prev").onclick = ()=>{ if(ckTalk) nvUnlock(); ckAt--; ckShow(); };
+$("ck-voice").onchange = ()=>{
+  LS.set("mealprep-voice", $("ck-voice").value);
+  nvStop(); nv.failed = false; nvStat("");
+  if(window.speechSynthesis) speechSynthesis.cancel();
+  $("ck-say").hidden = !window.speechSynthesis && !nvWanted();
+  nvUnlock();
+  if(nvWanted()) nvLoad(nvWanted()).then(ok=>{ if(ok && ckTalk){ const pg = ckPages()[ckAt]; if(pg) ckSpeak(pg.say); } });
+  if(ckTalk){ const pg = ckPages()[ckAt]; if(pg && !nvWanted()) ckSpeak(pg.say); }
+};
 $("ck-next").onclick = ()=>{
+  if(ckTalk) nvUnlock();
   if(ckAt >= ckPages().length - 1){ closeSheet("cook-sheet"); toast("All done", "Enjoy it. Tap Log it on Today to count your portion.", "🍽️"); return; }
   ckAt++; ckShow();
 };
 $("ck-say").onclick = ()=>{
-  if(!window.speechSynthesis){ toast("Not available here", "This browser can't read aloud.", "ℹ️"); return; }
+  if(!window.speechSynthesis && !nvWanted()){ toast("Not available here", "This browser can't read aloud.", "ℹ️"); return; }
   ckTalkSet(!ckTalk);
+  if(ckTalk) nvUnlock();
   if(ckTalk){ const pg = ckPages()[ckAt]; if(pg) ckSpeak(pg.say); }
 };
 /* the screen lock is dropped whenever the app goes to the background: take it again on return */
@@ -3661,12 +3862,8 @@ function renderLeft(){
     const how = x.from === "pack" ? `${x.packs} × ${fmtG(x.pack)} ${x.packKnown ? "pack" : "pack (typical size)"} for the ${fmtG(x.need)} you need` : `your stock list says there's ${fmtG(x.have)} in the fridge, and the meals only use ${fmtG(x.have - x.spare)}`;
     const fix = x.from === "stock" ? `<div class="row" style="margin-top:8px"><button class="btn sm gray" data-leftnone="${esc(x.key)}">I don't have this</button></div>` : "";
     const uses = x.uses.length ? x.uses.slice(0, 4).map(r=>`<div class="row" style="flex-wrap:nowrap;margin-top:8px"><div class="grow small" style="color:var(--ink);font-size:15px">${esc(r.name)} <span class="small">uses ${fmtG(r.grams)}${r.as !== x.key ? " of " + esc(titleize(r.as)) + " — yours would do" : ""}</span></div><button class="btn sm" data-makeadd="${esc(r.id)}" data-useas="${esc(x.key)}" data-usefor="${esc(r.as)}">Add</button></div>`).join("")
-      : x.alts.length ? "" : `<div class="small" style="margin-top:6px">None of your saved recipes use this yet.</div>`;
-    const alts = x.alts.slice(0, 4).map(a=>{
-      const use = Math.min(x.spare, a.grams);
-      return `<div class="row" style="flex-wrap:nowrap;margin-top:8px"><div class="grow small" style="color:var(--ink);font-size:15px">${esc(a.name)} <span class="small">uses ${fmtG(a.grams)} of ${esc(titleize(a.key))} — swap ${use >= a.grams - 0.5 ? "it" : fmtG(use) + " of it"} for your ${esc(titleize(x.key))} and buy less</span></div><button class="btn sm" data-leftswap="${esc(a.rid)}" data-from="${esc(a.key)}" data-to="${esc(x.key)}" data-g="${Math.round(use*10)/10}">Swap</button></div>`;
-    }).join("");
-    return `<div class="card" style="margin-bottom:12px"><div class="row" style="flex-wrap:nowrap;align-items:flex-start"><div class="grow"><b style="font-size:17px">${esc(titleize(x.key))}</b><div class="small" style="margin-top:2px">${esc(how)}</div></div><span class="pill need">${fmtG(x.spare)} spare</span></div>${alts}${uses}${fix}</div>`;
+      : `<div class="small" style="margin-top:6px">None of your saved recipes use this yet.</div>`;
+    return `<div class="card" style="margin-bottom:12px"><div class="row" style="flex-wrap:nowrap;align-items:flex-start"><div class="grow"><b style="font-size:17px">${esc(titleize(x.key))}</b><div class="small" style="margin-top:2px">${esc(how)}</div></div><span class="pill need">${fmtG(x.spare)} spare</span></div>${uses}${fix}</div>`;
   }).join("");
 }
 function renderMake(){
@@ -3677,7 +3874,7 @@ function renderMake(){
   $("make-list").innerHTML = list.length ? list.map(x=>{
     const id = esc(x.id);
     const status = x.ready ? `<span class="pill ok">You have everything</span>` : `<span class="pill need">${x.missing.length} to get</span>`;
-    const miss = x.missing.length ? `<div class="small" style="margin-top:6px"><b>Need:</b> ${x.missing.map(m=>`${esc(titleize(m.key))} ${fmtG(m.short)}`).join(" · ")}</div>` : "";
+    const miss = x.missing.length ? `<div class="small" style="margin-top:6px"><b>Need:</b> ${x.missing.map(m=>`${esc(orAlts(m.key))} ${fmtG(m.short)}`).join(" · ")}</div>` : "";
     const sw = x.swaps.length ? `<div class="small" style="margin-top:4px;color:var(--tint)">${x.swaps.map(w=>`Uses your ${esc(titleize(w.use))} in place of ${esc(titleize(w.key))}`).join(" · ")}</div>` : "";
     return `<div class="card" style="margin-bottom:12px"><div class="row" style="flex-wrap:nowrap;align-items:flex-start"><div class="grow"><b style="font-size:17px;overflow-wrap:anywhere">${esc(x.name)}</b>
         <div class="small" style="margin-top:2px">${x.covered} of ${x.total} main ingredients covered${x.inWeek ? " · already in this week" : ""}</div></div>${status}</div>
@@ -3829,25 +4026,6 @@ $("find-list").addEventListener("click", e=>{
 });
 ["make-open","make-open2"].forEach(id=>{ $(id).onclick = ()=>{ renderMake(); renderWebLinks(); $("web-list").innerHTML = ""; openSheet("make-sheet"); }; });
 $("make-sheet").addEventListener("click", e=>{
-  const sw = e.target.closest("[data-leftswap]");
-  if(sw){
-    /* use the spare in a planned meal in place of its same-kind ingredient — all of it, or as much as there is spare */
-    const r = state.recipes.find(x=>x.id === sw.dataset.leftswap), from = sw.dataset.from, to = sw.dataset.to;
-    const it = r && (r.items||[]).find(i=>i.key === from);
-    if(!it) return;
-    const n = recipePortions(r) || 1, total = (it.gramsPerServing||0) * n, use = Math.min(+sw.dataset.g || total, total);
-    markUndo();
-    if(use >= total - 0.5){ it.key = to; it.name = to; }
-    else {
-      it.gramsPerServing = (total - use) / n;
-      const mine = r.items.find(i=>i.key === to);
-      if(mine) mine.gramsPerServing = (mine.gramsPerServing||0) + use / n; else r.items.push({key: to, name: to, gramsPerServing: use / n});
-    }
-    logAct(`swapped ${fmtG(use)} of ${titleize(from)} for ${titleize(to)} in ${r.name}`);
-    save(); renderWeek(); renderShop(); renderToday(); renderPlan(); renderMake(); renderWebLinks();
-    offerUndo("Swapped", `${r.name} now uses ${fmtG(use)} of your ${titleize(to)}. The shopping list and calories are updated; the saved recipe is untouched.`, "🔁");
-    return;
-  }
   const none = e.target.closest("[data-leftnone]");
   if(none){
     /* the stock list was wrong: take out what the meals don't need, so nothing is left "spare" */

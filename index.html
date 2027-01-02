@@ -811,6 +811,15 @@ select.loc{width:auto;min-height:34px;padding:4px 30px 4px 12px;font-size:14px;f
 </div></div>
 
 <!-- ================= SHEET: what can I cook ================= -->
+<!-- ================= SHEET: something taken out of stock ================= -->
+<div class="sheet-wrap" id="gone-sheet"><div class="sheet" role="dialog" aria-label="Meals affected">
+  <div class="grab"></div>
+  <div class="sheet-h"><h2 id="gone-title">Out of stock</h2><button class="btn plain" data-close type="button">Done</button></div>
+  <div class="small" id="gone-intro" style="margin:0 4px 10px"></div>
+  <div id="gone-list"></div>
+  <div class="foot" id="gone-foot"></div>
+</div></div>
+
 <div class="sheet-wrap" id="make-sheet"><div class="sheet" role="dialog" aria-label="What can I cook">
   <div class="grab"></div>
   <div class="sheet-h"><h2>Buy less</h2><button class="btn plain" data-close type="button">Done</button></div>
@@ -3068,7 +3077,25 @@ $("swap-list").addEventListener("click", e=>{
   const to = e.target.closest("[data-swapto]"), sk = e.target.closest("[data-swapskip]");
   if(to){
     markUndo();
+    const needBefore = weekNeeds(state.recipes.filter(r=>weekOf(r) >= curWeekKey()));
     const n = swapWeekTo(weekState(), to.dataset.swapg, to.dataset.swapto);
+    if(n){
+      /* anything of the old kind that was only "in stock" because it was ticked off the list for these meals moves with the switch,
+         so the old kind isn't left behind as phantom stock (chicken breast ticked, then the meals switched to thigh) */
+      const g = SWAP_GROUPS.find(x=>x.label === to.dataset.swapg), needNow = weekNeeds(state.recipes.filter(r=>weekOf(r) >= curWeekKey())), tk = to.dataset.swapto;
+      for(const k of (g ? g.keys : [])){
+        if(k === tk || (needNow[k]||0) > 0 || !((needBefore[k]||0) > 0)) continue;
+        for(const bkKey of Object.keys(state.bought)){
+          if(bkKey.slice(bkKey.indexOf("|") + 1) !== k) continue;
+          const moved = Math.min(+state.bought[bkKey].g||0, (state.cupboard[k] && +state.cupboard[k].g) || 0), pre = bkKey.slice(0, bkKey.indexOf("|") + 1);
+          delete state.bought[bkKey];
+          if(!(moved > 0)) continue;
+          cupAdd(state, k, -moved); cupAdd(state, tk, moved);
+          state.bought[pre + tk] = {g: Math.round((((state.bought[pre + tk]||{}).g||0) + moved)*10)/10};
+          logAct(`moved ${fmtG(moved)} of ticked ${titleize(k)} over to ${titleize(tk)} with the switch`);
+        }
+      }
+    }
     if(n) logAct(`switched ${weekName(viewKey())}'s ${to.dataset.swapg} to ${titleize(to.dataset.swapto)}`);
     if(!n){ undoSnap = null; renderUndo(); renderSwaps(); toast("Already using " + titleize(to.dataset.swapto), "Nothing needed changing.", "ℹ️"); return; }
     save(); renderWeek(); renderShop(); renderToday(); renderPlan();
@@ -3831,7 +3858,7 @@ $("pane-list").addEventListener("click", e=>{
     markUndo();
     if(state.cupboard[k]) state.cupboard[k].g = 0;
     logAct(`said there's no ${titleize(k)} in stock, so it's back on the list`);
-    setTimeout(()=>offerUndo("Back on the list", `${titleize(k)} — stock set to zero.`, "🛒"), 0);
+    setTimeout(()=>{ offerUndo("Back on the list", `${titleize(k)} — stock set to zero.`, "🛒"); stockGone(k); }, 0);
   }
   else if((b = t("[data-lowadd]"))){ const k = b.dataset.lowadd; state.shopping[k] = (state.cupboard[k] && +state.cupboard[k].pack) || 0; }
   else if((b = t("[data-lowdel]"))){ markUndo(); delete state.cupboard[b.dataset.lowdel]; setTimeout(()=>offerUndo("Forgotten", titleize(b.dataset.lowdel) + " won't be suggested again.", "🗑️"), 0); }
@@ -3898,7 +3925,7 @@ $("cup-add").onclick = ()=>{
 $("cup-name").addEventListener("keydown", e=>{ if(e.key === "Enter") $("cup-qty").focus(); });
 $("cup-items").addEventListener("click", e=>{
   const del = e.target.closest("[data-cupdel]"), keep = e.target.closest("[data-cupkeep]");
-  if(del){ markUndo(); delete state.cupboard[del.dataset.cupdel]; logAct(`removed ${titleize(del.dataset.cupdel)} from stock`); setTimeout(()=>offerUndo("Removed from stock", titleize(del.dataset.cupdel), "🗑️"), 0); }
+  if(del){ markUndo(); delete state.cupboard[del.dataset.cupdel]; logAct(`removed ${titleize(del.dataset.cupdel)} from stock`); setTimeout(()=>{ offerUndo("Removed from stock", titleize(del.dataset.cupdel), "🗑️"); stockGone(del.dataset.cupdel); }, 0); }
   else if(keep){
     const c = state.cupboard[keep.dataset.cupkeep];
     if(c.min > 0) delete c.min;
@@ -3908,11 +3935,68 @@ $("cup-items").addEventListener("click", e=>{
 });
 $("cup-items").addEventListener("change", e=>{
   const g = e.target.closest("input[data-cupg]"), m = e.target.closest("input[data-cupmin]");
-  if(g){ state.cupboard[g.dataset.cupg].g = Math.max(0, Math.round((parseFloat(g.value)||0)*10)/10); logAct(`set ${titleize(g.dataset.cupg)} in stock to ${fmtG(state.cupboard[g.dataset.cupg].g)}`); }
+  if(g){ const was = +state.cupboard[g.dataset.cupg].g||0; state.cupboard[g.dataset.cupg].g = Math.max(0, Math.round((parseFloat(g.value)||0)*10)/10); if(state.cupboard[g.dataset.cupg].g < was){ const k = g.dataset.cupg; setTimeout(()=>stockGone(k), 50); } logAct(`set ${titleize(g.dataset.cupg)} in stock to ${fmtG(state.cupboard[g.dataset.cupg].g)}`); }
   else if(e.target.closest("select[data-cuploc]")){ const sl = e.target.closest("select[data-cuploc]"); state.cupboard[sl.dataset.cuploc].loc = sl.value; }
   else if(m) state.cupboard[m.dataset.cupmin].min = Math.max(1, Math.round(parseFloat(m.value)||1));
   else return;
   save(); setTimeout(renderShop, 0);
+});
+
+/* ---------- taking something out of stock: which meals it hits, on which day, and what else in stock would do ---------- */
+let goneKey = null, goneDone = {};
+function mealWhen(r){
+  const wk = weekOf(r);
+  if(typeof r.day !== "number") return "no day set, " + weekName(wk);
+  const d = keyDate(wk); d.setDate(d.getDate() + r.day);
+  return d.toLocaleDateString(LOC, {weekday: "long", day: "numeric", month: "short"});
+}
+function stockImpact(key){
+  const have = (state.cupboard[key] && +state.cupboard[key].g) || 0, c = curWeekKey();
+  const meals = state.recipes.filter(r=>!r.manual && weekOf(r) >= c).map(r=>{
+    const g = (r.items||[]).filter(i=>i.key === key).reduce((t,i)=>t + (i.gramsPerServing||0) * recipePortions(r), 0);
+    return {r, g};
+  }).filter(x=>x.g >= 1).sort((a,b)=>weekOf(a.r).localeCompare(weekOf(b.r)) || (typeof a.r.day === "number" ? a.r.day : 9) - (typeof b.r.day === "number" ? b.r.day : 9));
+  /* what's left goes to the earliest meals first; the rest are short */
+  let left = have; const affected = [];
+  for(const m of meals){ if(left >= m.g - 0.5){ left -= m.g; continue; } affected.push({rid: m.r.id, name: m.r.name, when: mealWhen(m.r), grams: m.g, short: m.g - Math.max(0, left)}); left = 0; }
+  const need = weekNeeds(state.recipes.filter(r=>weekOf(r) >= c)), grp = swapGroupOf(key);
+  const alts = (grp ? grp.keys : []).filter(k=>k !== key && state.cupboard[k] && +state.cupboard[k].g > 0)
+    .map(k=>({key: k, g: +state.cupboard[k].g, free: Math.max(0, +state.cupboard[k].g - (need[k]||0))}));
+  return {have, affected, alts};
+}
+function renderGone(){
+  const key = goneKey, info = stockImpact(key), nm = titleize(key);
+  const rows = info.affected.map(a=>Object.assign({done: null}, a)).concat(Object.values(goneDone));
+  if(!rows.length){ closeSheet("gone-sheet"); return; }
+  $("gone-title").textContent = info.have > 0 ? `${nm}: only ${fmtG(info.have)} left` : `No ${nm} in stock`;
+  $("gone-intro").textContent = info.affected.length ? `${info.affected.length === 1 ? "This planned meal needs" : "These planned meals need"} ${nm} you no longer have. ` + (info.alts.length ? "Something similar is in stock and would do instead:" : "Nothing similar is in stock, so it has gone back on the shopping list.") : "All sorted.";
+  $("gone-list").innerHTML = rows.map(a=>{
+    if(a.done) return `<div class="card" style="margin-bottom:12px"><b style="font-size:17px;overflow-wrap:anywhere">${esc(a.name)}</b><div class="small" style="margin-top:2px">${esc(a.when)}</div><div class="small" style="margin-top:6px;color:var(--tint);font-weight:600">✓ Now using ${esc(titleize(a.done))} — its recipe has been reworded to match</div></div>`;
+    const alts = info.alts.map(x=>`<div class="row" style="flex-wrap:nowrap;margin-top:8px"><div class="grow small" style="color:var(--ink);font-size:15px">${esc(titleize(x.key))} <span class="small">${fmtG(x.g)} in the ${placeName(placeFor(state, x.key))}${x.free < x.g - 0.5 ? `, ${fmtG(x.free)} of it not already needed by other meals` : ""}${x.free < a.grams - 0.5 ? ` — you'd need ${fmtG(a.grams - x.free)} more` : ""}</span></div><button class="btn sm" data-goneswap="${esc(a.rid)}" data-to="${esc(x.key)}">Use this</button></div>`).join("");
+    return `<div class="card" style="margin-bottom:12px"><div class="row" style="flex-wrap:nowrap;align-items:flex-start"><div class="grow"><b style="font-size:17px;overflow-wrap:anywhere">${esc(a.name)}</b><div class="small" style="margin-top:2px">${esc(a.when)} · uses ${fmtG(a.grams)} of ${esc(nm)}</div></div><span class="pill need">${fmtG(a.short)} short</span></div>${alts || `<div class="small" style="margin-top:6px">No alternative in stock.</div>`}</div>`;
+  }).join("");
+  const onList = orderPlan(shopView()).find(r=>r.key === key);
+  $("gone-foot").textContent = info.affected.length ? (onList ? `${nm} (${fmtG(onList.buy)}) is on the shopping list for anything you leave as it is.` : `Anything you leave as it is will need ${nm} buying.`) : "";
+}
+/* call after stock of a food has gone down: opens the sheet only if a planned meal is now short */
+function stockGone(key){
+  if(!key || !stockImpact(key).affected.length) return;
+  goneKey = key; goneDone = {};
+  renderGone(); openSheet("gone-sheet");
+}
+$("gone-list").addEventListener("click", e=>{
+  const b = e.target.closest("[data-goneswap]");
+  if(!b) return;
+  const r = state.recipes.find(x=>x.id === b.dataset.goneswap), to = b.dataset.to;
+  if(!r) return;
+  const n = recipePortions(r) || 1;
+  let moved = 0;
+  r.items = (r.items||[]).filter(i=>{ if(i.key !== goneKey) return true; moved += (i.gramsPerServing||0); return false; });
+  const mine = r.items.find(i=>i.key === to);
+  if(mine) mine.gramsPerServing = (mine.gramsPerServing||0) + moved; else r.items.push({key: to, name: to, gramsPerServing: moved});
+  logAct(`switched ${r.name} from ${titleize(goneKey)} to ${titleize(to)}`);
+  goneDone[r.id] = {rid: r.id, name: r.name, when: mealWhen(r), done: to};
+  save(); renderWeek(); renderShop(); renderToday(); renderPlan(); renderGone();
 });
 
 /* what can I cook: checks the recipe book against stock + shopping list */
@@ -3921,10 +4005,14 @@ function renderLeft(){
   $("left-wrap").hidden = !list.length;
   $("left-list").innerHTML = list.map(x=>{
     const how = x.from === "pack" ? `${x.packs} × ${fmtG(x.pack)} ${x.packKnown ? "pack" : "pack (typical size)"} for the ${fmtG(x.need)} you need` : `your stock list says there's ${fmtG(x.have)} in the fridge, and the meals only use ${fmtG(x.have - x.spare)}`;
+    /* where that stock figure came from, if the record of changes still has it */
+    const nm = titleize(x.key), src = x.from === "stock" ? (state.log||[]).slice().reverse().find(l=>l && l.text && l.text.includes(nm) && /basket|in stock|already in stock/.test(l.text)) : null;
+    const whyHTML = src ? `<div class="small" style="margin-top:6px">It's on the stock list because ${esc(nameOf(src.by).toLowerCase() === "you" ? "you" : nameOf(src.by))} ${esc(src.text)}${src.ts ? " on " + new Date(src.ts).toLocaleDateString(LOC, {weekday:"short", day:"numeric", month:"short"}) : ""}. If it isn't really there, tap I don't have this.</div>`
+      : x.from === "stock" ? `<div class="small" style="margin-top:6px">Ticking something off the list, or removing it with ✕, adds it to your stock. If it isn't really there, tap I don't have this.</div>` : "";
     const fix = x.from === "stock" ? `<div class="row" style="margin-top:8px"><button class="btn sm gray" data-leftnone="${esc(x.key)}">I don't have this</button></div>` : "";
     const uses = x.uses.length ? x.uses.slice(0, 4).map(r=>`<div class="row" style="flex-wrap:nowrap;margin-top:8px"><div class="grow small" style="color:var(--ink);font-size:15px">${esc(r.name)} <span class="small">uses ${fmtG(r.grams)}${r.as !== x.key ? " of " + esc(titleize(r.as)) + " — yours would do" : ""}</span></div><button class="btn sm" data-makeadd="${esc(r.id)}" data-useas="${esc(x.key)}" data-usefor="${esc(r.as)}">Add</button></div>`).join("")
       : `<div class="small" style="margin-top:6px">None of your saved recipes use this yet.</div>`;
-    return `<div class="card" style="margin-bottom:12px"><div class="row" style="flex-wrap:nowrap;align-items:flex-start"><div class="grow"><b style="font-size:17px">${esc(titleize(x.key))}</b><div class="small" style="margin-top:2px">${esc(how)}</div></div><span class="pill need">${fmtG(x.spare)} spare</span></div>${uses}${fix}</div>`;
+    return `<div class="card" style="margin-bottom:12px"><div class="row" style="flex-wrap:nowrap;align-items:flex-start"><div class="grow"><b style="font-size:17px">${esc(titleize(x.key))}</b><div class="small" style="margin-top:2px">${esc(how)}</div></div><span class="pill need">${fmtG(x.spare)} spare</span></div>${uses}${whyHTML}${fix}</div>`;
   }).join("");
 }
 function renderMake(){

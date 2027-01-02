@@ -127,6 +127,9 @@ label.fl{display:block;font-size:13px;font-weight:600;color:var(--muted);margin:
 @media (prefers-color-scheme:dark){.seg button.on{background:#636366}}
 .pill{display:inline-block;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:650;white-space:nowrap}
 .pill.ok{background:var(--ok-soft);color:var(--ok)} .pill.need{background:var(--warn-soft);color:var(--warn)}
+.pot{position:relative;width:170px;height:210px;margin:0 auto;border:3px solid var(--faint);border-top-width:0;border-radius:0 0 26px 26px;background:var(--fill);overflow:hidden;touch-action:none;cursor:ns-resize;user-select:none;-webkit-user-select:none}
+.pot i{position:absolute;left:0;right:0;bottom:0;height:50%;background:var(--tint-bg);opacity:.85;transition:height .08s linear}
+.pot span{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);text-align:center;font-size:30px;font-weight:700;color:var(--ink);pointer-events:none}
 .issue{display:block;width:100%;text-align:left;border:none;background:var(--warn-soft);color:var(--warn);font-size:13px;font-weight:600;line-height:1.35;padding:7px 10px;border-radius:10px;margin-top:8px}
 .pill.mute{background:var(--fill);color:var(--muted)} .pill.tint{background:var(--tint-soft);color:var(--tint)}
 .note{border-radius:12px;padding:10px 12px;font-size:14px;line-height:1.4;margin-top:10px}
@@ -514,6 +517,7 @@ select.loc{width:auto;min-height:34px;padding:4px 30px 4px 12px;font-size:14px;f
 
   <div id="pane-cup" hidden>
     <button class="btn block" id="cup-scan" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2M8 8v8M11 8v8M14 8v8M17 8v8"/></svg>Scan barcodes of what you have</button>
+    <button class="btn gray block" id="cup-check" type="button" style="margin-top:10px">Scan something to check how much is left</button>
     <div class="card stack" style="margin-top:12px">
       <input type="text" id="cup-name" list="db-list" placeholder="Or type what you have, e.g. rice" autocomplete="off" enterkeyhint="next">
       <div class="row">
@@ -812,6 +816,29 @@ select.loc{width:auto;min-height:34px;padding:4px 30px 4px 12px;font-size:14px;f
 </div></div>
 
 <!-- ================= SHEET: what can I cook ================= -->
+<!-- ================= SHEET: how much is left ================= -->
+<div class="sheet-wrap" id="lvl-sheet"><div class="sheet" role="dialog" aria-label="How much is left">
+  <div class="grab"></div>
+  <div class="sheet-h"><h2 id="lvl-title">How much is left?</h2><button class="btn plain" data-close type="button">Cancel</button></div>
+  <div class="small" id="lvl-sub" style="margin:0 4px 12px"></div>
+  <div class="seg" id="lvl-mode" style="margin-bottom:14px"><button type="button" data-v="fill" class="on">How full</button><button type="button" data-v="count">Count them</button></div>
+  <div id="lvl-fill">
+    <div class="pot" id="lvl-pot" role="slider" aria-label="How full it is" aria-valuemin="0" aria-valuemax="100" tabindex="0"><i id="lvl-pot-fill"></i><span id="lvl-pot-pct">50%</span></div>
+    <div class="small" style="text-align:center;margin-top:6px">Drag up or down to match what you can see</div>
+    <div class="row" style="margin-top:10px;flex-wrap:nowrap;gap:6px" id="lvl-quick">
+      <button class="btn sm gray" type="button" data-pct="0" style="flex:1">Empty</button><button class="btn sm gray" type="button" data-pct="25" style="flex:1">¼</button><button class="btn sm gray" type="button" data-pct="50" style="flex:1">½</button><button class="btn sm gray" type="button" data-pct="75" style="flex:1">¾</button><button class="btn sm gray" type="button" data-pct="100" style="flex:1">Full</button>
+    </div>
+  </div>
+  <div id="lvl-count" hidden>
+    <div class="stepper wide"><button type="button" id="lvl-less" aria-label="One fewer">−</button><input type="number" id="lvl-n" min="0" step="1" inputmode="numeric" aria-label="How many are left"><button type="button" id="lvl-more" aria-label="One more">+</button></div>
+    <div class="small" id="lvl-each" style="text-align:center;margin-top:6px"></div>
+  </div>
+  <div class="card" style="margin-top:14px"><div class="row" style="flex-wrap:nowrap"><div class="grow"><b id="lvl-result">About 0 g</b><div class="small" id="lvl-was"></div></div>
+    <div class="qty"><input type="number" id="lvl-g" min="0" step="any" inputmode="decimal" aria-label="Exact grams"><span>g</span></div></div></div>
+  <button class="btn block" id="lvl-save" type="button" style="margin-top:14px;min-height:50px">Save</button>
+  <button class="btn gray block" id="lvl-next" type="button" style="margin-top:10px" hidden>Save and scan the next one</button>
+</div></div>
+
 <!-- ================= SHEET: something taken out of stock ================= -->
 <div class="sheet-wrap" id="gone-sheet"><div class="sheet" role="dialog" aria-label="Meals affected">
   <div class="grab"></div>
@@ -3796,6 +3823,7 @@ function renderCupboard(){
       <button class="ic" data-cupdel="${esc(k)}" aria-label="Remove ${esc(k)}">${ICON.x}</button>
       <div class="row" style="flex-basis:100%">
         <select data-cuploc="${esc(k)}" aria-label="Where ${esc(k)} is kept" class="loc">${PLACES.map(p=>`<option value="${p[0]}"${p[0]===loc?" selected":""}>${p[1]}</option>`).join("")}</select>
+        <button class="btn sm gray" data-cuplvl="${esc(k)}">How much left?</button>
         <button class="btn sm ${min > 0 ? "" : "gray"}" data-cupkeep="${esc(k)}" aria-pressed="${min > 0}">${min > 0 ? "✓ Keep in stock" : "Keep in stock"}</button>
         ${min > 0 ? `<div class="qty"><span>under</span><input type="number" min="1" step="any" inputmode="decimal" value="${min}" data-cupmin="${esc(k)}" aria-label="Reorder level for ${esc(k)}"><span>g</span></div>` : ""}
       </div></div>`;
@@ -3928,7 +3956,8 @@ $("cup-add").onclick = ()=>{
 };
 $("cup-name").addEventListener("keydown", e=>{ if(e.key === "Enter") $("cup-qty").focus(); });
 $("cup-items").addEventListener("click", e=>{
-  const del = e.target.closest("[data-cupdel]"), keep = e.target.closest("[data-cupkeep]");
+  const del = e.target.closest("[data-cupdel]"), keep = e.target.closest("[data-cupkeep]"), lv = e.target.closest("[data-cuplvl]");
+  if(lv){ openLevel(lv.dataset.cuplvl, false); return; }
   if(del){ markUndo(); delete state.cupboard[del.dataset.cupdel]; logAct(`removed ${titleize(del.dataset.cupdel)} from stock`); setTimeout(()=>{ offerUndo("Removed from stock", titleize(del.dataset.cupdel), "🗑️"); stockGone(del.dataset.cupdel); }, 0); }
   else if(keep){
     const c = state.cupboard[keep.dataset.cupkeep];
@@ -3945,6 +3974,68 @@ $("cup-items").addEventListener("change", e=>{
   else return;
   save(); setTimeout(renderShop, 0);
 });
+
+/* ---------- stock check: how much of something is really left ----------
+   Two ways to say it: how full the pot, bag or bottle looks (against its pack size), or how many there are (thighs, eggs, onions). */
+let lvlKey = null, lvlFull = 0, lvlEach = 0, lvlFromScan = false;
+function lvlSet(g, from){
+  g = Math.max(0, Math.round(g * 10) / 10);
+  const pct = lvlFull > 0 ? Math.max(0, Math.min(100, Math.round(100 * g / lvlFull))) : 0;
+  $("lvl-pot-fill").style.height = pct + "%"; $("lvl-pot-pct").textContent = pct + "%"; $("lvl-pot").setAttribute("aria-valuenow", pct);
+  if(from !== "n" && lvlEach > 0) $("lvl-n").value = Math.round(g / lvlEach * 2) / 2;
+  if(from !== "g") $("lvl-g").value = g;
+  $("lvl-result").textContent = g > 0 ? `About ${fmtG(g >= 10 ? Math.round(g) : g)}` + (lvlEach > 0 ? ` — ${Math.round(g / lvlEach * 2) / 2} of them` : "") : "None left";
+  lvlSet.g = g;
+}
+function lvlMode(v){
+  segSet("lvl-mode", v);
+  $("lvl-fill").hidden = v !== "fill"; $("lvl-count").hidden = v !== "count";
+}
+function openLevel(key, fromScan){
+  const c = state.cupboard[key] || {g: 0}, fd = food(key), pk = packFor(state, key);
+  lvlKey = key; lvlFromScan = !!fromScan;
+  lvlEach = fd && +fd.unitG > 0 ? +fd.unitG : 0;
+  const have = +c.g || 0;
+  /* "full" is one pack — or everything the list says you have, if that's more than a pack */
+  lvlFull = Math.max(pk ? pk.g : 0, have, lvlEach || 0, 50);
+  $("lvl-title").textContent = titleize(key);
+  $("lvl-sub").textContent = `The stock list says ${have > 0 ? fmtG(have) : "none"} in the ${placeName(placeFor(state, key))}` + (pk ? ` · a pack is ${fmtG(pk.g)}${pk.known ? "" : " (typical size)"}` : "") + ".";
+  $("lvl-was").textContent = `Full here means ${fmtG(lvlFull)}` + (lvlEach ? ` · about ${fmtG(lvlEach)} each` : "");
+  $("lvl-each").textContent = lvlEach ? `Counted at about ${fmtG(lvlEach)} each` : "";
+  $("lvl-mode").hidden = !lvlEach;
+  $("lvl-next").hidden = !fromScan;
+  lvlMode(lvlEach ? "count" : "fill");
+  lvlSet(have);
+  openSheet("lvl-sheet");
+}
+segInit("lvl-mode", lvlMode);
+(function(){
+  const pot = $("lvl-pot");
+  const at = e=>{ const r = pot.getBoundingClientRect(); const pct = Math.max(0, Math.min(100, Math.round((r.bottom - e.clientY) / r.height * 20) * 5)); lvlSet(lvlFull * pct / 100); };
+  let down = false;
+  pot.addEventListener("pointerdown", e=>{ down = true; try{ pot.setPointerCapture(e.pointerId); }catch(x){} at(e); e.preventDefault(); });
+  pot.addEventListener("pointermove", e=>{ if(down){ at(e); e.preventDefault(); } });
+  ["pointerup","pointercancel"].forEach(t=>pot.addEventListener(t, ()=>{ down = false; }));
+  pot.addEventListener("keydown", e=>{ if(e.key === "ArrowUp" || e.key === "ArrowDown"){ lvlSet((lvlSet.g||0) + (e.key === "ArrowUp" ? 1 : -1) * lvlFull / 20); e.preventDefault(); } });
+})();
+$("lvl-quick").addEventListener("click", e=>{ const b = e.target.closest("[data-pct]"); if(b) lvlSet(lvlFull * (+b.dataset.pct) / 100); });
+$("lvl-less").onclick = ()=>{ lvlSet(Math.max(0, (parseFloat($("lvl-n").value)||0) - 1) * lvlEach); };
+$("lvl-more").onclick = ()=>{ lvlSet(((parseFloat($("lvl-n").value)||0) + 1) * lvlEach); };
+$("lvl-n").addEventListener("input", ()=>lvlSet(Math.max(0, parseFloat($("lvl-n").value)||0) * lvlEach, "n"));
+$("lvl-g").addEventListener("input", ()=>lvlSet(Math.max(0, parseFloat($("lvl-g").value)||0), "g"));
+function lvlSave(next){
+  const key = lvlKey, g = lvlSet.g || 0, c = state.cupboard[key] = state.cupboard[key] || {g: 0}, was = +c.g || 0;
+  markUndo();
+  c.g = g; c.at = Date.now(); c.checked = Date.now();
+  logAct(`checked ${titleize(key)}: ${g > 0 ? fmtG(g) + " left" : "none left"} (the list said ${fmtG(was)})`);
+  save(); renderShop();
+  closeSheet("lvl-sheet");
+  offerUndo("Stock updated", `${titleize(key)} — ${g > 0 ? fmtG(g) : "none"} left` + (Math.abs(g - was) >= 1 ? `, was ${fmtG(was)}` : ""), "🗄️");
+  if(g < was - 0.5 && stockImpact(key).affected.length) setTimeout(()=>stockGone(key), 150);       // meals now short: show them, with what would do instead
+  else if(next) setTimeout(()=>bcOpen("check"), 150);
+}
+$("lvl-save").onclick = ()=>lvlSave(false);
+$("lvl-next").onclick = ()=>lvlSave(true);
 
 /* ---------- taking something out of stock: which meals it hits, on which day, and what else in stock would do ---------- */
 let goneKey = null, goneDone = {};
@@ -4205,36 +4296,163 @@ $("web-list").addEventListener("click", e=>{
     mealToReview(m);
   });
 });
-/* in-app recipe search (by dish name, then by ingredient) */
+/* ---------- in-app recipe search ----------
+   Three places at once: your own recipe book, a free recipe database, and recipe sites on the web.
+   Web results are scanned in the background so they can show calories a portion before you pick one. */
+async function fetchQuick(url, ms){
+  const enc = encodeURIComponent(url);
+  const routes = [{u: "https://api.allorigins.win/raw?url=" + enc}, {u: "https://corsproxy.io/?url=" + enc}, {u: "https://api.codetabs.com/v1/proxy?quest=" + enc}, {u: "https://r.jina.ai/" + url, h: {"x-return-format": "html"}}];
+  const one = async p=>{
+    const ctrl = new AbortController(), timer = setTimeout(()=>ctrl.abort(), ms || 9000);
+    try{
+      const r = await fetch(p.u, p.h ? {signal: ctrl.signal, headers: p.h} : {signal: ctrl.signal});
+      if(!r.ok) throw new Error("bad");
+      const t = await r.text();
+      if(!t || t.length < 500) throw new Error("empty");
+      return t;
+    } finally { clearTimeout(timer); }
+  };
+  try{ return await Promise.any(routes.map(one)); }catch(e){ return null; }
+}
+const WEB_SKIP = /youtube\.|youtu\.be|pinterest\.|facebook\.|instagram\.|tiktok\.|reddit\.|amazon\.|wikipedia\.|twitter\.|x\.com|duckduckgo\.|google\.|bing\.|ebay\./i;
+const slugTitle = u => { try{ const parts = new URL(u).pathname.split("/").filter(Boolean); const sl = decodeURIComponent(parts[parts.length - 1] || "").replace(/\.\w{2,5}$/,"").replace(/[-_]+/g," ").replace(/\b\d{4,}\b/g,"").trim(); return sl ? sl.charAt(0).toUpperCase() + sl.slice(1) : ""; }catch(e){ return ""; } };
+const qWords = q => norm(q).split(/[^a-z0-9]+/).filter(w=>w.length >= 3).map(w=>w.replace(/(?:es|s)$/,""));
+/* recipe links on a BBC Good Food search page (read by address pattern, so it survives layout changes) */
+function bbcLinks(html, q){
+  const out = [], seen = new Set(), words = qWords(q);
+  const re = /\/recipes\/([a-z0-9]+(?:-[a-z0-9]+)+)(?=["'\s)\\?#<]|$)/g;
+  let m;
+  while((m = re.exec(html))){
+    const slug = m[1];
+    if(seen.has(slug) || /^(collection|category)/.test(slug) || (words.length && !words.some(w=>slug.includes(w)))) continue;
+    seen.add(slug);
+    out.push({url: "https://www.bbcgoodfood.com/recipes/" + slug, title: slugTitle("https://x/" + slug), site: "bbcgoodfood.com"});
+  }
+  return out;
+}
+/* results from a plain web search page */
+function ddgLinks(html){
+  const out = [], seen = new Set(), titles = {};
+  let m;
+  const a = /<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g;
+  while((m = a.exec(html))) titles[m[1].replace(/&amp;/g,"&")] = decodeEntities(m[2].replace(/<[^>]+>/g,"")).trim();
+  const md = /\[([^\]\n]{4,120})\]\((https?:\/\/[^)\s]+)\)/g;
+  while((m = md.exec(html))) if(!titles[m[2]]) titles[m[2]] = m[1].trim();
+  for(const [href, title] of Object.entries(titles)){
+    let url = href;
+    const ud = href.match(/[?&]uddg=([^&]+)/);
+    if(ud){ try{ url = decodeURIComponent(ud[1]); }catch(e){ continue; } }
+    else if(/duckduckgo\.com/.test(href) || !/^https?:\/\//.test(href)) continue;
+    url = safeUrl(url);
+    if(!url || WEB_SKIP.test(url) || seen.has(url)) continue;
+    let host = ""; try{ host = new URL(url).hostname.replace(/^www\./,""); }catch(e){ continue; }
+    if(new URL(url).pathname.length < 4) continue;                       // a site's front page isn't a recipe
+    seen.add(url);
+    out.push({url, title: title && !/^https?:/.test(title) ? title.replace(/\s*[|–-]\s*[^|–-]{2,40}$/,"") : slugTitle(url), site: host});
+  }
+  return out;
+}
+async function webRecipeSearch(q){
+  const [bbc, ddg] = await Promise.all([
+    fetchQuick("https://www.bbcgoodfood.com/search?q=" + encodeURIComponent(q)).then(t=>t ? bbcLinks(t, q) : []).catch(()=>[]),
+    fetchQuick("https://html.duckduckgo.com/html/?q=" + encodeURIComponent(q + " recipe")).then(t=>t ? ddgLinks(t) : []).catch(()=>[])
+  ]);
+  const out = [], seen = new Set();
+  /* alternate the two so one source can't crowd the other out */
+  for(let i = 0; i < Math.max(bbc.length, ddg.length) && out.length < 12; i++) for(const x of [bbc[i], ddg[i]]){
+    if(!x) continue;
+    const k = x.url.replace(/[?#].*$/,"").replace(/\/$/,"");
+    if(!seen.has(k)){ seen.add(k); out.push(x); }
+  }
+  return out;
+}
+const webScan = {};                                  // url -> recipe read from that page (or null if it couldn't be read)
+function recipeKcalLine(res){
+  let kcal = 0, known = 0, n = 0;
+  for(const it of res.items||[]){ if(it.skip || !(it.grams > 0)) continue; n++; const f = foodFor(mergeKey(it.name), it.grams); if(f.known){ kcal += f.kcal; known++; } }
+  if(!known || kcal < 40) return "";
+  const sv = Math.max(1, res.servings||4), per = Math.round(kcal / sv / 10) * 10, me = myImpact(per);
+  return `<div class="small" style="margin-top:3px;color:var(--ink)"><b>About ${fmt(per)} kcal a portion</b> · ${res.servingsFound ? "serves " + sv : "if it serves " + sv}${known < n ? ` · ${n - known} ingredient${n - known === 1 ? "" : "s"} not counted` : ""}</div>` + (me ? `<div class="small" style="color:var(--tint);font-weight:600">For you: ${esc(me)}</div>` : "");
+}
+let findRun = 0;
 $("find-go").onclick = ()=>busy($("find-go"), "Searching…", async ()=>{
   const q = $("find-q").value.trim();
   if(q.length < 2) throw new Error("Type a dish or an ingredient to search for.");
-  let meals = [];
-  try{
-    const r = await fetch(MEALDB + "search.php?s=" + encodeURIComponent(q));
-    const j = r.ok ? await r.json() : null;
-    if(j && Array.isArray(j.meals)) meals = j.meals;
-    if(!meals.length){
-      /* nothing by name: treat it as an ingredient */
-      const r2 = await fetch(MEALDB + "filter.php?i=" + encodeURIComponent(q.replace(/ /g,"_")));
-      const j2 = r2.ok ? await r2.json() : null;
-      const ids = j2 && Array.isArray(j2.meals) ? j2.meals.slice(0, 12).map(m=>m.idMeal) : [];
-      meals = (await Promise.all(ids.map(id=>mealLookup(id).catch(()=>null)))).filter(Boolean);
-    }
-  }catch(e){ throw new Error(e.message === "Failed to fetch" ? "Couldn't reach the recipe database — check your connection and try again." : e.message); }
-  meals.forEach(m=>{ mealCache[m.idMeal] = m; });
-  $("find-list").innerHTML = meals.length ? `<div class="small" style="margin:4px 4px 10px">${meals.length} recipe${meals.length===1?"":"s"} found</div>` + meals.slice(0, 20).map(m=>{
-    const src = mealSource(m), n = mealItems(m).length;
-    return `<div class="card" style="margin-bottom:12px">${photosHTML(m)}<div class="webr">
-      <div class="grow" style="min-width:0"><b style="font-size:16px;overflow-wrap:anywhere">${esc(m.strMeal)}</b>
-        <div class="small" style="margin-top:2px">${esc([m.strArea, m.strCategory].filter(Boolean).join(" · "))}${n ? " · " + n + " ingredients" : ""}</div>
-        ${mealKcalHTML(m)}
-        <div class="small">Source: <a href="${esc(src.url)}" target="_blank" rel="noopener">${esc(src.label)}</a></div></div></div>
-      <div class="row" style="margin-top:10px"><button class="btn sm" data-finduse="${esc(m.idMeal)}">Use this recipe</button></div></div>`;
-  }).join("") : `<div class="list"><div class="empty">Nothing found for “${esc(q)}”. Try a simpler name, or paste a recipe link in the Link tab.</div></div>`;
+  const run = ++findRun, words = qWords(q), list = $("find-list");
+  const sec = (id, title) => `<div id="${id}"><div class="gt" style="margin-top:14px">${title}</div><div class="list"><div class="empty">Searching…</div></div></div>`;
+  /* 1) your own recipe book: instant */
+  const mine = state.book.filter(b=>!b.manual && (words.some(w=>norm(b.name).includes(w)) || (b.items||[]).some(i=>words.some(w=>String(i.key||"").includes(w))))).slice(0, 8);
+  list.innerHTML = (mine.length ? `<div class="gt" style="margin-top:14px">In your recipe book</div>` + mine.map(b=>`<div class="card" style="margin-bottom:12px"><b style="font-size:16px;overflow-wrap:anywhere">${esc(b.name)}</b>
+      <div class="small" style="margin-top:3px;color:var(--ink)"><b>${fmt(Math.round(bookKcal(b) / 10) * 10)} kcal a portion</b> · makes ${Math.max(1, b.servings||1)}</div>
+      <div class="row" style="margin-top:10px"><button class="btn sm" data-findbook="${esc(b.id)}">Open</button></div></div>`).join("") : "")
+    + sec("find-db", "Recipe database") + sec("find-web", "From recipe sites");
+  const fill = (id, html) => { const el = run === findRun ? document.getElementById(id) : null; if(el) el.innerHTML = html; };
+  /* 2) the recipe database, by name, then word by word, then as an ingredient */
+  const db = (async ()=>{
+    let meals = [];
+    try{
+      const byName = async t=>{ const r = await fetch(MEALDB + "search.php?s=" + encodeURIComponent(t)); const j = r.ok ? await r.json() : null; return j && Array.isArray(j.meals) ? j.meals : []; };
+      meals = await byName(q);
+      if(!meals.length && words.length > 1) for(const w of words){ meals = meals.concat(await byName(w)); if(meals.length >= 12) break; }
+      if(!meals.length){
+        const r2 = await fetch(MEALDB + "filter.php?i=" + encodeURIComponent(q.replace(/ /g,"_")));
+        const j2 = r2.ok ? await r2.json() : null;
+        const ids = j2 && Array.isArray(j2.meals) ? j2.meals.slice(0, 12).map(m=>m.idMeal) : [];
+        meals = (await Promise.all(ids.map(id=>mealLookup(id).catch(()=>null)))).filter(Boolean);
+      }
+    }catch(e){}
+    const seen = new Set(); meals = meals.filter(m=>m && !seen.has(m.idMeal) && seen.add(m.idMeal));
+    meals.forEach(m=>{ mealCache[m.idMeal] = m; });
+    fill("find-db", meals.length ? `<div class="gt" style="margin-top:14px">Recipe database (${meals.length})</div>` + meals.slice(0, 20).map(m=>{
+      const src = mealSource(m), n = mealItems(m).length;
+      return `<div class="card" style="margin-bottom:12px">${photosHTML(m)}<div class="webr">
+        <div class="grow" style="min-width:0"><b style="font-size:16px;overflow-wrap:anywhere">${esc(m.strMeal)}</b>
+          <div class="small" style="margin-top:2px">${esc([m.strArea, m.strCategory].filter(Boolean).join(" · "))}${n ? " · " + n + " ingredients" : ""}</div>
+          ${mealKcalHTML(m)}
+          <div class="small">Source: <a href="${esc(src.url)}" target="_blank" rel="noopener">${esc(src.label)}</a></div></div></div>
+        <div class="row" style="margin-top:10px"><button class="btn sm" data-finduse="${esc(m.idMeal)}">Use this recipe</button></div></div>`;
+    }).join("") : "");
+    return meals.length;
+  })();
+  /* 3) recipe sites */
+  const web = (async ()=>{
+    const res = await webRecipeSearch(q).catch(()=>[]);
+    const more = `<div class="small" style="margin:8px 4px 0">Want something else? <a href="https://www.google.com/search?q=${encodeURIComponent(q + " recipe")}" target="_blank" rel="noopener">Search the web for “${esc(q)}” recipes</a>, then paste the link you like into the Link tab.</div>`;
+    fill("find-web", res.length ? `<div class="gt" style="margin-top:14px">From recipe sites (${res.length})</div>` + res.map((x,i)=>`<div class="card" style="margin-bottom:12px"><b style="font-size:16px;overflow-wrap:anywhere" data-webtitle="${i}">${esc(x.title || x.site)}</b>
+        <div class="small" style="margin-top:2px">${esc(x.site)}</div><div data-webk="${i}"><div class="small" style="margin-top:3px">Working out the calories…</div></div>
+        <div class="row" style="margin-top:10px"><button class="btn sm" data-findweb="${esc(x.url)}">Use this recipe</button><a class="btn sm gray" href="${esc(x.url)}" target="_blank" rel="noopener">Open page</a></div></div>`).join("") + more
+      : `<div class="gt" style="margin-top:14px">From recipe sites</div><div class="list"><div class="empty">The recipe sites couldn't be reached just now.</div></div>` + more);
+    /* read each page quietly, two at a time, to show its calories (and its proper title) */
+    const todo = res.map((x,i)=>({x, i})), worker = async ()=>{
+      for(let job; run === findRun && (job = todo.shift()); ){
+        const {x, i} = job;
+        let r = webScan[x.url];
+        if(r === undefined){
+          try{ const html = await fetchQuick(x.url, 12000); r = html ? recipeFromPage(html) : null; if(r && (r.items||[]).filter(it=>!it.skip).length < 3) r = null; }catch(e){ r = null; }
+          webScan[x.url] = r;
+        }
+        if(run !== findRun) return;
+        const k = document.querySelector(`#find-web [data-webk="${i}"]`), t = document.querySelector(`#find-web [data-webtitle="${i}"]`);
+        if(k) k.innerHTML = r ? (recipeKcalLine(r) || "") + `<div class="small">${r.items.filter(it=>!it.skip).length} ingredients${r.steps && r.steps.length ? " · method included" : ""}</div>` : `<div class="small" style="margin-top:3px">Calories unknown until it's scanned.</div>`;
+        if(t && r && r.name && r.name.length > 3) t.textContent = r.name;
+      }
+    };
+    await Promise.all([worker(), worker()]);
+    return res.length;
+  })();
+  const nDb = await db;
+  if(run === findRun && !nDb) web.then(nWeb=>{ if(run === findRun && !nWeb && !mine.length){ const el = document.getElementById("find-db"); if(el) el.innerHTML = `<div class="list"><div class="empty">Nothing found for “${esc(q)}”. Try different words, or paste a recipe link in the Link tab.</div></div>`; } });
 });
 $("find-q").addEventListener("keydown", e=>{ if(e.key === "Enter") $("find-go").click(); });
 $("find-list").addEventListener("click", e=>{
+  const own = e.target.closest("[data-findbook]"), wb = e.target.closest("[data-findweb]");
+  if(own){ closeSheet("scan-sheet"); openRecipe(own.dataset.findbook); return; }
+  if(wb){
+    const url = wb.dataset.findweb, r = webScan[url];
+    if(r){ startReview(r, url); if(!r.structured) toast("Check the list", "That page had no recipe data, so the ingredients were read from its text.", "⚠️"); }
+    else openScan(url);
+    return;
+  }
   const b = e.target.closest("[data-finduse]");
   if(!b) return;
   const m = mealCache[b.dataset.finduse];
@@ -5218,6 +5436,12 @@ async function bcShow(code){
   bcCode = code;
   $("bc-result").hidden = true; $("bc-cup").hidden = true;
   const known = knownProduct(code);
+  /* checking what's left: a product you've scanned before opens the "how much is left" box */
+  if(bcMode === "check"){
+    if(known && state.codes[code] && state.codes[code].key){ const key = state.codes[code].key; closeSheet("bc-sheet"); setTimeout(()=>openLevel(key, true), 150); return; }
+    bcMode = "cup";
+    bcMsg("That one hasn't been scanned into your stock before — add it below and it'll be recognised next time.", "info");
+  }
   /* a product your group has scanned before goes straight in — no typing */
   if(bcMode === "cup" && known && known.packG){ cupFromScan(code, known, state.codes[code].key, known.packG); bcMsg(`Recognised ${known.name} — added. Scan the next one.`, "ok"); return; }
   const cache = bcCache();
@@ -5282,7 +5506,7 @@ $("bc-add").onclick = ()=>{
 };
 function bcOpen(mode){
   bcMode = mode; bcTally = 0;
-  $("bc-title").textContent = mode === "pair" ? "Scan a setup code" : mode === "cup" ? "Scan what you have" : "Scan a barcode";
+  $("bc-title").textContent = mode === "pair" ? "Scan a setup code" : mode === "cup" ? "Scan what you have" : mode === "check" ? "Scan to check what's left" : "Scan a barcode";
   $("bc-manual").placeholder = mode === "pair" ? "Or paste the setup link" : "Or type the barcode number";
   $("bc-manual").setAttribute("inputmode", mode === "pair" ? "url" : "numeric");
   $("bc-result").hidden = true; $("bc-cup").hidden = true; $("bc-cup-tally").hidden = true;
@@ -5292,6 +5516,7 @@ function bcOpen(mode){
 }
 $("kcal-scan").onclick = ()=>bcOpen("log");
 $("cup-scan").onclick = ()=>bcOpen("cup");
+$("cup-check").onclick = ()=>bcOpen("check");
 $("bc-cup-add").onclick = ()=>{
   if(!bcProduct) return;
   const keyText = $("bc-cup-key").value.trim(), g = Math.round(parseFloat($("bc-cup-g").value) || 0);
